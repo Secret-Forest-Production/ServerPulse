@@ -121,6 +121,12 @@ func (m *Model) renderFooter(w int) string {
 	if m.toast != "" && m.now.Before(m.toastUntil) {
 		return fit(fg(colYellow).Render(m.toast), w)
 	}
+	// Direct mode replaces the key hints: it is the one thing the user must
+	// not miss (CLI-12), and the footer is the only line every layout has.
+	if eps := m.directEndpoints(); len(eps) > 0 {
+		banner := fg(colYellow).Bold(true).Render("MASTER DOWN — direct mode (" + strings.Join(eps, ", ") + ")")
+		return fit(banner+styleFaint.Render("  R reconnect · ? help · q quit"), w)
+	}
 	hints := "1-9/[ ] node · tab panel · ↑↓ move · / filter · o sort · R reconnect · ? help · q quit"
 	if w < mediumWidth {
 		hints = "[ ] node · tab panel · ? help · q quit"
@@ -169,6 +175,9 @@ func (m *Model) nodeTabs(w int) string {
 	for i, id := range order {
 		e := m.nodes[id]
 		label := fmt.Sprintf("%d %s", i+1, displayName(e.snap))
+		if isDirect(e) {
+			label += " ⇢" // short form of the sidebar's "direct" tag
+		}
 		s := statusGlyph(m.status(e)) + " " + label
 		if id == m.selected {
 			s = styleSel.Render(" " + statusGlyph(m.status(e)) + " " + label + " ")
@@ -188,12 +197,16 @@ func (m *Model) nodeListLines(w int) []string {
 			marker = fg(colCyan).Render("▶")
 			name = styleBold.Render(name)
 		}
+		if isDirect(e) {
+			name += styleFaint.Render(" direct")
+		}
 		lines = append(lines, marker+statusGlyph(m.status(e))+" "+name)
 
 		sys := e.snap.GetSystem()
 		stats := fmt.Sprintf("   cpu %3.0f%%  mem %3.0f%%", sys.GetCpuPercent(), sys.GetMemPercent())
-		if t := sys.TemperatureCelsius; t != nil {
-			stats += fmt.Sprintf("  %.0f°", *t)
+		// sys is nil before the first sample; the field access is not nil-safe.
+		if sys != nil && sys.TemperatureCelsius != nil {
+			stats += fmt.Sprintf("  %.0f°", *sys.TemperatureCelsius)
 		}
 		lines = append(lines, styleFaint.Render(fit(stats, w)))
 	}
@@ -219,7 +232,8 @@ func (m *Model) resourceTitle(e *nodeEntry) string {
 	if up := n.GetSystem().GetUptimeSeconds(); up > 0 {
 		parts = append(parts, "up "+humanDuration(secs(up)))
 	}
-	if t := n.GetSystem().TemperatureCelsius; t != nil {
+	if sys := n.GetSystem(); sys != nil && sys.TemperatureCelsius != nil {
+		t := sys.TemperatureCelsius
 		parts = append(parts, fg(tempColor(*t)).Render(fmt.Sprintf("%.0f°C", *t)))
 	}
 	return strings.Join(parts, styleFaint.Render(" · "))
@@ -440,7 +454,7 @@ var helpRows = [][2]string{
 	{"/", "filter containers by name or image (esc clears)"},
 	{"o", "change container sort"},
 	{"s x r", "start / stop / restart container (milestone M3)"},
-	{"R", "reconnect all endpoints now"},
+	{"R", "reconnect all endpoints (and direct workers) now"},
 	{"?", "close this help"},
 	{"q / ctrl+c", "quit"},
 }

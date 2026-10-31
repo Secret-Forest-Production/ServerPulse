@@ -57,8 +57,9 @@ type nodeEntry struct {
 
 type Model struct {
 	opts   Options
-	states map[string]client.StateEvent
+	states map[string]client.StateEvent // keyed by endpoint, including direct watchers ("home→stb-2")
 	nodes  map[string]*nodeEntry
+	direct map[string]bool // endpoints currently in direct mode (master down)
 
 	selected  string // node_id
 	focus     panel
@@ -90,6 +91,7 @@ func New(opts Options) *Model {
 		opts:   opts,
 		states: map[string]client.StateEvent{},
 		nodes:  map[string]*nodeEntry{},
+		direct: map[string]bool{},
 		focus:  panelContainers,
 		width:  100,
 		height: 30,
@@ -137,8 +139,12 @@ func (m *Model) apply(ev any) {
 	switch ev := ev.(type) {
 	case client.StateEvent:
 		m.states[ev.Endpoint] = ev
+	case client.FallbackEvent:
+		m.direct[ev.Endpoint] = ev.Active
 	case client.SnapshotEvent:
 		m.now = ev.ReceivedAt
+		// Keyed by node_id, so a direct snapshot replaces the stale copy the
+		// master relayed last, and the master's replaces it again on return.
 		for _, n := range ev.Snapshot.GetNodes() {
 			m.nodes[n.GetNodeId()] = &nodeEntry{snap: n, endpoint: ev.Endpoint, received: ev.ReceivedAt}
 		}
@@ -288,6 +294,24 @@ func (m *Model) nodeOrder() []string {
 	}
 	slices.Sort(rest)
 	return append(out, rest...)
+}
+
+// isDirect reports whether a node's latest data came straight from the
+// worker rather than relayed by its master (CLI-01).
+func isDirect(n *nodeEntry) bool {
+	_, _, ok := client.ParseDirectName(n.endpoint)
+	return ok
+}
+
+// directEndpoints lists endpoints in direct mode, in config order.
+func (m *Model) directEndpoints() []string {
+	var out []string
+	for _, name := range m.opts.Endpoints {
+		if m.direct[name] {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // status combines the agent-reported status with how long ago this CLI last

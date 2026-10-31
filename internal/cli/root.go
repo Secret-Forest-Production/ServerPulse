@@ -15,6 +15,7 @@ func NewRoot() *cobra.Command {
 	// --config is defined per command rather than as a persistent flag,
 	// because `serverpulse agent ...` has its own --config (the agent file).
 	var configPath string
+	var noFallback bool
 
 	root := &cobra.Command{
 		Use:           "serverpulse",
@@ -25,10 +26,11 @@ func NewRoot() *cobra.Command {
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDashboard(cmd, configPath)
+			return runDashboard(cmd, configPath, noFallback)
 		},
 	}
 	root.Flags().StringVar(&configPath, "config", "", "CLI config file (default: see `serverpulse config path`)")
+	root.Flags().BoolVar(&noFallback, "no-fallback", false, "never stream directly to workers when a master is down")
 	root.SetVersionTemplate(version.String() + "\n")
 
 	status := newStatusCmd(&configPath)

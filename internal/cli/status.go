@@ -5,15 +5,20 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
+	"github.com/Secret-Forest-Production/serverpulse/internal/cliconfig"
 	"github.com/Secret-Forest-Production/serverpulse/internal/client"
 	"github.com/Secret-Forest-Production/serverpulse/internal/exitcode"
+	"github.com/Secret-Forest-Production/serverpulse/internal/nodecache"
 )
 
 func newStatusCmd(configPath *string) *cobra.Command {
@@ -30,23 +35,14 @@ func newStatusCmd(configPath *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			type result struct {
-				endpoint string
-				snap     *pulsev1.ClusterSnapshot
-			}
-			var results []result
-			var firstErr error
-			for _, t := range targets(&l.Config) {
-				snap, err := getCluster(cmd.Context(), t, timeout)
-				if err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s (%s): %s\n", t.Name, t.Address, client.Describe(err))
-					if firstErr == nil {
-						firstErr = exitcode.Wrap(client.ExitCode(err), fmt.Errorf("endpoint %s failed", t.Name))
-					}
-					continue
+			cfg := &l.Config
+			var entries map[string]nodecache.Entry
+			if cfg.Fallback.Enabled {
+				if c := openNodeCache(cfg); c != nil {
+					entries = c.Load()
 				}
-				results = append(results, result{t.Name, snap})
 			}
+			results, firstErr := collectStatus(cmd.Context(), cfg, entries, timeout, getCluster, cmd.ErrOrStderr())
 
 			out := cmd.OutOrStdout()
 			switch output {
@@ -65,7 +61,7 @@ func newStatusCmd(configPath *string) *cobra.Command {
 				var via []string
 				for _, r := range results {
 					snaps = append(snaps, r.snap)
-					via = append(via, r.endpoint)
+					via = append(via, r.via)
 				}
 				printStatusTable(out, snaps, via)
 			default:
@@ -77,6 +73,72 @@ func newStatusCmd(configPath *string) *cobra.Command {
 	cmd.Flags().StringVarP(&output, "output", "o", "table", "output format: table or json")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "per-endpoint timeout")
 	return cmd
+}
+
+type statusResult struct {
+	via  string // endpoint name, or "home (direct)" for a worker reached directly
+	snap *pulsev1.ClusterSnapshot
+}
+
+type clusterGetter func(ctx context.Context, t client.Target, timeout time.Duration) (*pulsev1.ClusterSnapshot, error)
+
+// collectStatus queries every endpoint once. When a master is unreachable
+// and its workers are known (config override or cache; entries is nil when
+// fallback is disabled), it queries those workers directly, the same
+// fallback the dashboard uses (PRD §4.D.2). The master's error is still
+// returned, so the exit code tells scripts the master is down even though
+// the worker rows are printed.
+func collectStatus(ctx context.Context, cfg *cliconfig.Config, entries map[string]nodecache.Entry,
+	timeout time.Duration, get clusterGetter, stderr io.Writer) ([]statusResult, error) {
+	var results []statusResult
+	var firstErr error
+	fail := func(t client.Target, err error) {
+		fmt.Fprintf(stderr, "%s (%s): %s\n", t.Name, t.Address, client.Describe(err))
+		if firstErr == nil {
+			firstErr = exitcode.Wrap(client.ExitCode(err), fmt.Errorf("endpoint %s failed", t.Name))
+		}
+	}
+	for i, t := range targets(cfg) {
+		snap, err := get(ctx, t, timeout)
+		if err == nil {
+			results = append(results, statusResult{t.Name, snap})
+			continue
+		}
+		fail(t, err)
+
+		code := status.Code(err)
+		if entries == nil || (code != codes.Unavailable && code != codes.DeadlineExceeded) {
+			continue
+		}
+		override, cached, master := fallbackSeed(cfg.Endpoints[i], entries)
+		workers := client.ResolveWorkers(override, cached, master)
+		if len(workers) == 0 {
+			continue
+		}
+		fmt.Fprintf(stderr, "warning: %s unreachable; showing its workers directly\n", t.Name)
+
+		// Query the workers in parallel so a second dead node does not
+		// double the wait; keep their order for stable output.
+		snaps := make([]*pulsev1.ClusterSnapshot, len(workers))
+		errs := make([]error, len(workers))
+		dts := make([]client.Target, len(workers))
+		var wg sync.WaitGroup
+		for j, w := range workers {
+			dt := t
+			dt.Name, dt.Address = client.DirectName(t.Name, w.NodeID), w.Address
+			dts[j] = dt
+			wg.Go(func() { snaps[j], errs[j] = get(ctx, dt, timeout) })
+		}
+		wg.Wait()
+		for j := range workers {
+			if errs[j] != nil {
+				fmt.Fprintf(stderr, "%s (%s): %s\n", dts[j].Name, dts[j].Address, client.Describe(errs[j]))
+				continue
+			}
+			results = append(results, statusResult{t.Name + " (direct)", snaps[j]})
+		}
+	}
+	return results, firstErr
 }
 
 func getCluster(ctx context.Context, t client.Target, timeout time.Duration) (*pulsev1.ClusterSnapshot, error) {
@@ -104,8 +166,9 @@ func printStatusTable(w io.Writer, snaps []*pulsev1.ClusterSnapshot, via []strin
 				}
 			}
 			temp := "-"
-			if t := sys.TemperatureCelsius; t != nil {
-				temp = fmt.Sprintf("%.0f°C", *t)
+			// sys may be nil before a node's first sample.
+			if sys != nil && sys.TemperatureCelsius != nil {
+				temp = fmt.Sprintf("%.0f°C", *sys.TemperatureCelsius)
 			}
 			running := 0
 			for _, c := range n.GetContainers() {
