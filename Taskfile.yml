@@ -1,7 +1,15 @@
 version: "3"
 
 vars:
-  LDFLAGS: -s -w
+  # Version comes from the nearest git tag (e.g. v0.2.0, or v0.2.0-3-gabc1234
+  # for commits after it); "-dirty" marks uncommitted changes.
+  VERSION:
+    sh: git describe --tags --always --dirty
+  COMMIT:
+    sh: git rev-parse --short HEAD
+  DATE: '{{now | date "2006-01-02T15:04:05Z07:00"}}'
+  PKG: github.com/Secret-Forest-Production/serverpulse/internal/version
+  LDFLAGS: -s -w -X {{.PKG}}.Version={{.VERSION}} -X {{.PKG}}.Commit={{.COMMIT}} -X {{.PKG}}.Date={{.DATE}}
 
 tasks:
   tools:

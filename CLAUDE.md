@@ -25,7 +25,7 @@ task proto            # buf lint + buf generate → gen/serverpulse/v1 (generate
 task proto:breaking   # buf breaking against main; proto must stay additive within v1
 task test             # go test ./...
 go test ./internal/collector -run TestNetRates -v   # single test
-task build               # current platform → bin/
+task build               # current platform → bin/ (task builds embed version/commit/date from git describe; plain `go build` reports "dev")
 task build:linux:arm64   # STB; always CGO_ENABLED=0
 task build:linux:amd64   # VPS
 ```
