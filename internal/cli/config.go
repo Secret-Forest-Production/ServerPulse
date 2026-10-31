@@ -29,7 +29,8 @@ func newConfigCmd(configPath *string) *cobra.Command {
 		Use:   "config",
 		Short: "Manage the CLI config (endpoints and token)",
 	}
-	cmd.AddCommand(newConfigInitCmd(configPath), newConfigValidateCmd(configPath), newConfigPathCmd(configPath))
+	cmd.AddCommand(newConfigInitCmd(configPath), newConfigAddCmd(configPath), newConfigRemoveCmd(configPath),
+		newConfigListCmd(configPath), newConfigValidateCmd(configPath), newConfigPathCmd(configPath))
 	return cmd
 }
 

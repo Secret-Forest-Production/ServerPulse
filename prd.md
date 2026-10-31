@@ -225,6 +225,8 @@ Semua command ada di **satu binary `serverpulse`** (cobra), sehingga `--help` da
 | `serverpulse` | Membuka TUI dashboard. Flag: `--node <id>` (node awal), `--no-fallback`. | P0 |
 | `serverpulse config init [--system]` | Membuat `config.yaml` template dengan permission `0600`; menanyakan alamat master, VPS, dan token secara interaktif. `--system` menulis `/etc/serverpulse/cli.yaml` (`0640 root:serverpulse`) untuk semua user di node. | P0 |
 | `serverpulse config validate` | Validasi config CLI. | P0 |
+| `serverpulse config add NAME=HOST[:PORT] [--token] [--force] [--no-test]` | Tambah endpoint ke config yang sudah ada **tanpa init ulang**: tes koneksi dulu (gagal → tidak disimpan kecuali `--force`), port default `7443`, tolak nama/alamat duplikat. Mengedit YAML di level node sehingga komentar & urutan buatan user tetap utuh. | P1 |
+| `serverpulse config remove NAME` / `config list` | Hapus / tampilkan endpoint (endpoint terakhir tidak bisa dihapus). | P1 |
 | `serverpulse config path` | Mencetak lokasi config & cache yang dipakai. | P1 |
 | `serverpulse doctor` | Per endpoint: reachability, latensi, auth & scope token, versi agent vs CLI, status fallback cache. | P1 |
 | `serverpulse version [--local]` | Versi binary (commit, build date, Go version, `api_version`) + versi agent di tiap endpoint yang terjangkau; `--local` hanya versi lokal. | P0 |
