@@ -1,0 +1,433 @@
+# ServerPulse
+
+**Pantau dan kelola semua server rumahan & VPS-mu dari satu layar terminal.**
+
+ServerPulse adalah dashboard terminal ringan (ala `btop` / `k9s`) untuk infrastruktur kecil, misalnya beberapa STB Armbian ditambah satu VPS. Kamu bisa melihat CPU, RAM, disk, jaringan, suhu, dan container Docker di semua node secara real-time, cukup dengan mengetik `serverpulse` dari laptop, atau dari HP lewat SSH.
+
+```text
+ServerPulse  ● home connected  ● vps connected                                     22:30:00
+╭Nodes───────────────╮╭STB 1 · ubuntu 22.04 arm64 · up 1d 8h · 50°C─────────────────────╮
+│▶● 1 STB 1          ││CPU     █░░░░░░░░░░░░░░░░░░░░░░░   1.4%  load 0.22 0.21 0.24      │
+│   cpu  1%  mem 56% ││RAM     ███████████████░░░░░░░░░░  55.8%  1004M / 1.8G            │
+│ ● 2 STB 2          ││/       ███████████████████████░░  76.7%  5.0G / 6.5G             │
+│ ● 3 STB 3          │╰──────────────────────────────────────────────────────────────────╯
+│ ● 4 vps            │╭Containers  6/9 running · sort: name──────────────────────────────╮
+│                    ││  NAME                 STATE     HEALTH     STATUS                 │
+│                    ││▶ immich-postgres      running   unhealthy  Up 27 hours            │
+│                    ││  immich-server        running   healthy    Up 27 hours            │
+╰────────────────────╯╰──────────────────────────────────────────────────────────────────╯
+1-9/[ ] node · tab panel · ↑↓ move · / filter · o sort · R reconnect · ? help · q quit
+```
+
+---
+
+## Daftar Isi
+
+1. [Fitur](#fitur)
+2. [Cara Kerja](#cara-kerja)
+3. [Kebutuhan](#kebutuhan)
+4. [Instalasi Cepat](#instalasi-cepat)
+5. [Memakai Dashboard](#memakai-dashboard)
+6. [Contekan Perintah](#contekan-perintah)
+7. [Update ke Versi Baru](#update-ke-versi-baru)
+8. [Lokasi File](#lokasi-file)
+9. [Troubleshooting](#troubleshooting)
+10. [Keamanan](#keamanan)
+11. [Untuk Developer](#untuk-developer)
+12. [Roadmap](#roadmap)
+
+---
+
+## Fitur
+
+**Sudah tersedia**
+
+- 📊 **Metrik real-time** tiap node: CPU (total & per core), load, RAM, swap, semua disk, kecepatan jaringan, uptime, dan suhu SoC.
+- 🐳 **Daftar container Docker**: status, health (`healthy` / `unhealthy`), image, dan port. Bisa difilter dan diurutkan.
+- 🖥️ **Satu dashboard untuk semua node**, dengan status ● online / ◐ stale / ○ offline.
+- 🔁 **Tahan gangguan**:
+  - Koneksi yang putus tersambung lagi sendiri.
+  - Kalau server utama (master) mati, dashboard otomatis membaca node lain secara langsung.
+- 📱 **Bisa dipakai dari HP**: tampilan menyesuaikan lebar layar, sampai 40 kolom.
+- ⚙️ **Instalasi satu perintah**: binary memasang dirinya sendiri, termasuk user, config, dan service systemd.
+- 🔒 **Aman**: hanya bisa diakses lewat Tailscale, memakai token, dan token disimpan dalam bentuk hash.
+
+**Segera hadir** (lihat [Roadmap](#roadmap)): start/stop/restart container dan melihat log container langsung dari dashboard.
+
+---
+
+## Cara Kerja
+
+```text
+          Laptop / HP (via SSH)
+          ┌──────────────────┐
+          │   serverpulse    │  ← dashboard
+          └───┬──────────┬───┘
+              │          │        semua lewat Tailscale (terenkripsi)
+              ▼          ▼
+     ┌──────────────┐  ┌──────────────┐
+     │ STB 1        │  │ VPS          │
+     │ (master)     │  │ (worker)     │
+     └──┬────────┬──┘  └──────────────┘
+        │        │  master mengumpulkan data dari worker
+        ▼        ▼
+   ┌────────┐ ┌────────┐
+   │ STB 2  │ │ STB 3  │
+   │(worker)│ │(worker)│
+   └────────┘ └────────┘
+```
+
+- **Satu program saja: `serverpulse`.** Di server, program ini berjalan di latar belakang sebagai **agent** yang mengumpulkan data. Di laptop, program yang sama dipakai untuk membuka **dashboard**.
+- **Master** (misalnya STB 1) mengumpulkan data dari **worker** di rumah (STB 2 dan STB 3), jadi laptop cukup terhubung ke satu alamat.
+- **VPS** berdiri sendiri. Dashboard terhubung langsung ke VPS, supaya VPS tetap terpantau walaupun internet rumah putus.
+- Kalau master mati, dashboard menampilkan banner kuning **`MASTER DOWN — direct mode`** dan membaca STB 2/3 secara langsung. Setelah master hidup lagi, semuanya kembali normal dengan sendirinya.
+
+---
+
+## Kebutuhan
+
+| | Server (STB / VPS) | Laptop |
+| --- | --- | --- |
+| OS | Linux dengan **systemd** (Armbian, Ubuntu, Debian, …) | Windows, macOS, atau Linux |
+| Arsitektur | `arm64` (STB) atau `amd64` (VPS) | apa saja |
+| Jaringan | **Tailscale** terpasang dan login | **Tailscale** terpasang dan login |
+| Docker | Opsional; tanpa Docker, panel container kosong | Tidak perlu |
+
+Untuk membangun binary dari source, kamu butuh [Go 1.26+](https://go.dev/dl/) dan [Task](https://taskfile.dev):
+`go install github.com/go-task/task/v3/cmd/task@latest`
+
+---
+
+## Instalasi Cepat
+
+Contoh di bawah memakai **STB 1 sebagai master**, **STB 2 dan STB 3 sebagai worker**, dan **satu VPS**. Ganti `user@stb-1` dan nama lainnya sesuai perangkatmu. Nama seperti `stb-1` adalah nama Tailscale (MagicDNS); cek dengan `tailscale status`. Kalau MagicDNS mati, pakai IP `100.x.x.x`.
+
+### Langkah 1: Build binary (di laptop)
+
+```powershell
+task build               # untuk laptop      → bin\serverpulse.exe
+task build:linux:arm64   # untuk STB         → bin\serverpulse-linux-arm64
+task build:linux:amd64   # untuk VPS         → bin\serverpulse-linux-amd64
+```
+
+### Langkah 2: Pasang master (STB 1)
+
+Kirim binary ke STB 1:
+
+```powershell
+scp bin\serverpulse-linux-arm64 user@stb-1:serverpulse
+```
+
+Lalu di STB 1:
+
+```bash
+chmod +x serverpulse
+sudo ./serverpulse agent install --node-id stb-1 --mode master
+```
+
+Installer akan membuat semuanya otomatis, lalu mencetak:
+
+- 🔑 **Token akses** (`spk_…`). **Simpan baik-baik**, misalnya di password manager. Token ini **hanya ditampilkan sekali** dan dipakai laptop untuk masuk.
+- Perintah siap-salin untuk memasang node berikutnya.
+
+### Langkah 3: Tambahkan worker (STB 2 dan STB 3)
+
+Di **STB 1**, daftarkan worker-nya:
+
+```bash
+sudo serverpulse agent worker add stb-2=stb-2:7443
+```
+
+Perintah ini mencetak **command siap-salin** untuk STB 2. Kirim binary ke STB 2 (`scp` seperti langkah 2), lalu jalankan command yang dicetak tadi di STB 2. Bentuknya kurang lebih:
+
+```bash
+chmod +x serverpulse
+sudo ./serverpulse agent install --node-id stb-2 --mode worker \
+  --token-name admin --token-scope admin --token-hash <hash> \
+  --cluster-token-hash <hash>
+```
+
+Ulangi untuk STB 3 (`worker add stb-3=stb-3:7443`).
+
+> 💡 Kalau worker **sudah terpasang sebelumnya**, cukup jalankan perintah `sudo serverpulse agent cluster join --cluster-token-hash <hash>` yang juga dicetak oleh `worker add`.
+
+### Langkah 4: Pasang VPS (opsional)
+
+VPS dipasang sebagai worker yang **berdiri sendiri**, tidak didaftarkan ke master. Pakai binary `amd64`, dan isi `--token-hash` dengan hash yang sama seperti di STB, supaya token akses yang sama bisa dipakai:
+
+```bash
+sudo ./serverpulse agent install --node-id vps --mode worker --token-hash <hash>
+```
+
+Hash tokenmu bisa dilihat di STB 1 dengan `sudo grep sha256 /etc/serverpulse/agent.yaml`.
+
+### Langkah 5: Buka dashboard (di laptop)
+
+```powershell
+.\bin\serverpulse.exe config init
+```
+
+Jawab pertanyaannya:
+
+| Pertanyaan | Contoh jawaban |
+| --- | --- |
+| Master address | `stb-1:7443` |
+| VPS address | `vps:7443` (atau Enter untuk lewati) |
+| Access token | tempel token `spk_…` (tidak terlihat saat diketik, memang disengaja) |
+
+Kalau semuanya ✓, buka dashboard:
+
+```powershell
+.\bin\serverpulse.exe
+```
+
+🎉 Selesai. STB 1, 2, 3 (lewat master) dan VPS akan tampil di sidebar.
+
+> 💡 Supaya bisa cukup mengetik `serverpulse` dari folder mana pun, salin `bin\serverpulse.exe` ke folder yang ada di `PATH`.
+
+### Membuka dashboard langsung dari server (misalnya lewat SSH dari HP)
+
+Binary-nya sudah ada di setiap node, jadi cukup buat config CLI bersama di node itu:
+
+```bash
+sudo serverpulse config init --system     # config bersama: /etc/serverpulse/cli.yaml
+sudo usermod -aG serverpulse $USER        # izinkan user-mu membacanya (lalu logout & login lagi)
+serverpulse
+```
+
+Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS), supaya kamu tetap punya akses saat STB 1 mati.
+
+---
+
+## Memakai Dashboard
+
+### Tombol
+
+| Tombol | Fungsi |
+| --- | --- |
+| `1` – `9` | Pilih node |
+| `[` / `]` | Node sebelumnya / berikutnya |
+| `Tab` / `Shift+Tab` | Pindah panel (node → resource → container) |
+| `↑` `↓` atau `j` `k` | Gerak di panel yang aktif |
+| `PgUp` `PgDn` / `g` `G` | Lompat di daftar container |
+| `/` | Filter container berdasarkan nama atau image (`Esc` untuk hapus filter) |
+| `o` | Ganti urutan: nama → state (bermasalah di atas) → image |
+| `R` | Sambungkan ulang semua koneksi sekarang |
+| `?` | Bantuan |
+| `q` | Keluar |
+
+### Arti tanda
+
+| Tanda | Arti |
+| --- | --- |
+| ● hijau | Online, data segar |
+| ◐ kuning | Stale: tidak ada data baru lebih dari ~6 detik |
+| ○ merah | Offline: tidak ada data lebih dari 30 detik, atau koneksi putus |
+| `direct` di samping node | Data diambil langsung dari node itu karena master sedang mati |
+| Bar hijau / kuning / merah | Pemakaian < 70 % / 70–89 % / ≥ 90 % |
+| Suhu hijau / kuning / merah | < 60 °C / 60–74 °C / ≥ 75 °C |
+
+### Tampilan menyesuaikan layar
+
+| Lebar terminal | Tampilan |
+| --- | --- |
+| ≥ 100 kolom | Sidebar node di kiri, resource dan container di kanan |
+| 80–99 kolom | Node jadi tab di atas |
+| < 80 kolom (HP) | Satu panel per layar; pindah panel dengan `Tab` |
+
+---
+
+## Contekan Perintah
+
+### Di laptop (atau node mana pun): dashboard & client
+
+| Perintah | Fungsi |
+| --- | --- |
+| `serverpulse` | Buka dashboard |
+| `serverpulse status` | Ringkasan semua node, sekali tampil (`-o json` untuk script) |
+| `serverpulse config init` | Buat config baru (tanya alamat dan token, lalu tes koneksi) |
+| `serverpulse config add NAMA=HOST[:PORT]` | Tambah endpoint (koneksi dites dulu; port default 7443) |
+| `serverpulse config remove NAMA` | Hapus endpoint |
+| `serverpulse config list` | Lihat daftar endpoint |
+| `serverpulse config validate` | Cek apakah config valid |
+| `serverpulse config path` | Lihat file config mana yang dipakai |
+| `serverpulse version` | Versi program |
+
+### Di server: agent
+
+| Perintah | Fungsi |
+| --- | --- |
+| `sudo ./serverpulse agent install` | Pasang atau **update** agent (config lama tetap dipakai) |
+| `sudo serverpulse agent uninstall [--purge]` | Copot agent (`--purge` juga menghapus config, data, dan binary) |
+| `sudo serverpulse agent worker add ID=HOST[:PORT]` | (master) Tambah worker |
+| `sudo serverpulse agent worker remove ID` | (master) Hapus worker |
+| `sudo serverpulse agent worker list` | (master) Daftar worker |
+| `sudo serverpulse agent cluster join --cluster-token-hash H` | (worker) Izinkan master mengambil data dari node ini |
+| `sudo serverpulse agent cluster show-hash` | (master) Tampilkan hash untuk join worker baru |
+| `serverpulse agent token new --name X --scope read\|admin` | Buat token akses baru |
+| `sudo -u serverpulse serverpulse agent config validate` | Cek config agent |
+| `systemctl status serverpulse-agent` | Status service |
+| `journalctl -u serverpulse-agent -f` | Lihat log agent |
+
+### Kode keluar (untuk script)
+
+| Kode | Arti |
+| --- | --- |
+| `0` | Sukses |
+| `1` | Error umum |
+| `2` | Cara pakai salah / config tidak valid |
+| `3` | Token ditolak |
+| `4` | Server tidak bisa dihubungi |
+| `5` | Node / container tidak ditemukan |
+| `6` | Tidak diizinkan (scope token kurang) |
+
+---
+
+## Update ke Versi Baru
+
+Update **memakai perintah yang sama dengan instalasi**. Installer otomatis tahu bahwa node sudah terpasang dan **tidak menimpa config-mu**.
+
+```powershell
+# Laptop
+git pull
+task build:linux:arm64
+scp bin\serverpulse-linux-arm64 user@stb-1:serverpulse
+```
+
+```bash
+# Server
+chmod +x serverpulse
+sudo ./serverpulse agent install --yes
+serverpulse version          # pastikan versinya sudah baru
+```
+
+Ulangi untuk setiap node. Untuk laptop, cukup `task build`.
+
+---
+
+## Lokasi File
+
+| File | Isi |
+| --- | --- |
+| `/usr/local/bin/serverpulse` | Program (di server) |
+| `/etc/serverpulse/agent.yaml` | Config agent. Ada komentar penjelasan di dalamnya. |
+| `/etc/systemd/system/serverpulse-agent.service` | Service systemd |
+| `/etc/serverpulse/cli.yaml` | Config dashboard bersama di server (kalau dibuat dengan `--system`) |
+| `~/.config/serverpulse/config.yaml` | Config dashboard (Linux/macOS) |
+| `%APPDATA%\serverpulse\config.yaml` | Config dashboard (Windows) |
+| `…/serverpulse/nodes.json` di folder cache | Daftar alamat worker untuk fallback (dibuat otomatis) |
+
+---
+
+## Troubleshooting
+
+<details>
+<summary><b>Dashboard: <code>token rejected</code></b></summary>
+
+Token di config laptop tidak cocok dengan hash di `agent.yaml` server. Cek token di `serverpulse config path`. Kalau token hilang, buat yang baru di server:
+
+```bash
+serverpulse agent token new --name laptop --scope admin
+```
+
+Tambahkan potongan YAML yang dicetak ke `auth.tokens` di `/etc/serverpulse/agent.yaml` **semua node**, lalu `sudo systemctl restart serverpulse-agent`.
+</details>
+
+<details>
+<summary><b>Dashboard: <code>connection refused</code></b></summary>
+
+Agent tidak berjalan, atau port-nya salah. Di server, cek:
+
+```bash
+systemctl status serverpulse-agent
+journalctl -u serverpulse-agent -n 30 --no-pager
+```
+</details>
+
+<details>
+<summary><b>Dashboard: <code>unknown host</code> atau <code>no route to host</code></b></summary>
+
+- Pastikan Tailscale aktif di laptop **dan** di server (`tailscale status`).
+- Kalau MagicDNS mati, pakai IP Tailscale (`100.x.x.x:7443`) sebagai pengganti nama.
+</details>
+
+<details>
+<summary><b>Config agent: <code>the file starts with a list item</code></b></summary>
+
+Potongan token (`- name: … sha256: …`) tertempel di paling atas file. Potongan itu harus berada **di bawah** `auth:` → `tokens:`. Cara termudah: jalankan ulang installer dengan `--force` untuk membuat config baru. Token baru akan dibuat kecuali kamu memberi `--token-hash`.
+</details>
+
+<details>
+<summary><b>Disk eksternal tidak muncul, log berisi <code>permission denied</code></b></summary>
+
+Drive yang di-mount otomatis (misalnya oleh `devmon` di `/media/devmon/…`) sering tidak bisa dibaca user lain. Beri izin "lewat" ke folder induknya:
+
+```bash
+sudo apt install -y acl
+sudo setfacl -m u:serverpulse:x /media/devmon
+```
+</details>
+
+<details>
+<summary><b>Panel container kosong atau berisi <code>Docker: …</code></b></summary>
+
+User `serverpulse` harus masuk grup `docker`. Installer sudah mengaturnya kalau grup `docker` ada saat instalasi. Kalau Docker baru dipasang setelahnya:
+
+```bash
+sudo usermod -aG docker serverpulse
+sudo systemctl restart serverpulse-agent
+```
+</details>
+
+<details>
+<summary><b>Agent gagal start setelah reboot</b></summary>
+
+Agent menunggu sampai 2 menit sampai Tailscale siap. Kalau lebih lama dari itu, cek `systemctl status tailscaled`.
+</details>
+
+<details>
+<summary><b>Worker muncul OFFLINE dengan <code>cluster token rejected</code></b></summary>
+
+Worker belum mengizinkan master. Di master jalankan `sudo serverpulse agent cluster show-hash`, lalu di worker jalankan `sudo serverpulse agent cluster join --cluster-token-hash <hash>`.
+</details>
+
+---
+
+## Keamanan
+
+- **Hanya lewat Tailscale.** Agent hanya mendengarkan di IP Tailscale dan menolak koneksi dari jaringan lain. Port `7443` **tidak perlu** dibuka di router maupun firewall VPS.
+- **Token.**
+  - Server hanya menyimpan **hash** token, bukan token aslinya.
+  - Ada dua level akses: `read` hanya bisa melihat, `admin` juga bisa melakukan aksi container (segera hadir).
+  - Jangan menyimpan token di folder proyek atau menaruhnya di git.
+- **Agent tidak berjalan sebagai root.** Agent memakai user khusus `serverpulse`. Perlu diingat bahwa akses ke Docker setara dengan akses root, jadi jaga token `admin` dengan baik.
+- **Tambahan opsional:** batasi akses port `7443` lewat **Tailscale ACL**, supaya hanya laptopmu dan STB 1 yang boleh terhubung.
+
+---
+
+## Untuk Developer
+
+| Dokumen | Isi |
+| --- | --- |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Cara kode saling terhubung, plus resep menambah metrik, RPC, config, dan command |
+| [`prd.md`](prd.md) | Kebutuhan produk lengkap (sumber kebenaran) |
+| [`proto/serverpulse/v1/pulse.proto`](proto/serverpulse/v1/pulse.proto) | Kontrak API gRPC |
+| [`CLAUDE.md`](CLAUDE.md) | Konvensi proyek |
+
+```powershell
+task test          # jalankan semua test
+task proto         # generate ulang kode dari proto
+task build         # build untuk laptop (versi diambil otomatis dari git)
+go run ./cmd/serverpulse agent run --config dev-agent.yaml   # coba agent di laptop
+```
+
+---
+
+## Roadmap
+
+| Milestone | Isi | Status |
+| --- | --- | --- |
+| **M1** | Agent, dashboard, instalasi satu perintah | ✅ Selesai |
+| **M2** | Master mengumpulkan data worker, fallback otomatis saat master mati | ✅ Selesai |
+| **M3** | Start / stop / restart container, log viewer real-time, pengaturan lokasi penyimpanan data | 🚧 Berikutnya |
+| **M4** | Grafik riwayat singkat (sparkline), perintah `logs` / `ps` / `doctor`, rilis otomatis | 📋 Rencana |
