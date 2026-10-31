@@ -37,12 +37,16 @@ func newStatusCmd(configPath *string) *cobra.Command {
 			}
 			cfg := &l.Config
 			var entries map[string]nodecache.Entry
+			var cache *nodecache.Cache
 			if cfg.Fallback.Enabled {
-				if c := openNodeCache(cfg); c != nil {
-					entries = c.Load()
+				if cache = openNodeCache(cfg); cache != nil {
+					entries = cache.Load()
 				}
 			}
 			results, firstErr := collectStatus(cmd.Context(), cfg, entries, timeout, getCluster, cmd.ErrOrStderr())
+			if cache != nil {
+				learnNodes(cmd.Context(), cfg, results, timeout, cache)
+			}
 
 			out := cmd.OutOrStdout()
 			switch output {
@@ -141,6 +145,36 @@ func collectStatus(ctx context.Context, cfg *cliconfig.Config, entries map[strin
 	return results, firstErr
 }
 
+// learnNodes refreshes the fallback cache from every endpoint that answered,
+// so people who only ever run `serverpulse status` (e.g. from scripts) still
+// get fallback when the master later goes down. Failures are ignored: the
+// cache is an optimisation, not part of the command's result.
+func learnNodes(ctx context.Context, cfg *cliconfig.Config, results []statusResult, timeout time.Duration, cache *nodecache.Cache) {
+	answered := map[string]string{} // endpoint name → master node_id
+	for _, r := range results {
+		answered[r.via] = r.snap.GetSourceNodeId()
+	}
+	for _, t := range targets(cfg) {
+		master, ok := answered[t.Name]
+		if !ok {
+			continue
+		}
+		conn, c, err := client.Dial(t)
+		if err != nil {
+			continue
+		}
+		lctx, cancel := context.WithTimeout(ctx, timeout)
+		resp, err := c.ListNodes(lctx, &pulsev1.ListNodesRequest{})
+		cancel()
+		conn.Close()
+		if err != nil {
+			continue
+		}
+		ev := client.NodesEvent{Endpoint: t.Name, MasterNodeID: master, Nodes: resp.GetNodes()}
+		_ = cache.Put(t.Name, cacheEntry(ev, time.Now()))
+	}
+}
+
 func getCluster(ctx context.Context, t client.Target, timeout time.Duration) (*pulsev1.ClusterSnapshot, error) {
 	conn, c, err := client.Dial(t)
 	if err != nil {
@@ -177,8 +211,13 @@ func printStatusTable(w io.Writer, snaps []*pulsev1.ClusterSnapshot, via []strin
 				}
 			}
 			status := strings.ToLower(strings.TrimPrefix(n.GetStatus().String(), "NODE_STATUS_"))
-			fmt.Fprintf(tw, "%s\t%s\t%.1f%%\t%.1f%%\t%s\t%s\t%d/%d\t%s\n",
-				n.GetNodeId(), status, sys.GetCpuPercent(), sys.GetMemPercent(), disk, temp,
+			// No sample yet (agent just started): show "-" rather than a misleading 0%.
+			cpu, mem := "-", "-"
+			if sys != nil {
+				cpu, mem = fmt.Sprintf("%.1f%%", sys.GetCpuPercent()), fmt.Sprintf("%.1f%%", sys.GetMemPercent())
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d/%d\t%s\n",
+				n.GetNodeId(), status, cpu, mem, disk, temp,
 				running, len(n.GetContainers()), via[i])
 		}
 	}
