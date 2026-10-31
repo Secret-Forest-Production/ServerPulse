@@ -319,6 +319,9 @@ func (i *installer) summary(cfg *config.Agent, addr string, tok tokenSetup, clus
 		next += " \\\n    --cluster-token-hash " + auth.Hash(clusterToken)
 	}
 	fmt.Fprintf(w, "\nInstall the next node (copy the binary there, replace NEXT-ID):\n\n  %s\n\n", next)
+	if clusterToken != "" {
+		fmt.Fprintf(w, "Add more workers to this master later (prints the command for the worker):\n\n  sudo serverpulse agent worker add NODE_ID=HOST[:PORT]\n\n")
+	}
 }
 
 func runCommand(name string, args ...string) (string, error) {
