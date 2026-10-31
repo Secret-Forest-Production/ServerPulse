@@ -4,7 +4,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Milestone M1 is in progress (PRD §15). The proto/codegen and `internal/collector` exist; the server, config, auth, and CLI do not exist yet.
+Milestone M1 is in progress (PRD §15).
+
+- **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|token|config validate` plus `version`.
+- **Not done:** the CLI client/TUI. `ContainerAction` and `StreamContainerLogs` return Unimplemented.
+- **Master mode:** serves only the local node until M2.
+
+Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
 `prd.md` (written in Indonesian; the user communicates in Indonesian) is the source of truth for requirements. When a requirement changes, update `prd.md` and keep its cross-references consistent: Req IDs (`AGT-`, `CLI-`, `STOR-`, `SEC-`, `NFR-`), config examples in §9, command reference in §4.D, milestones in §15, Appendix A. The proto is **not** duplicated in the PRD: `proto/serverpulse/v1/pulse.proto` is authoritative.
 
@@ -32,6 +38,9 @@ task build:linux:amd64   # VPS
 - Docker access uses `github.com/moby/moby/client` + `github.com/moby/moby/api` (the successor to `github.com/docker/docker/client`). Its methods take an options struct and return a `XxxResult` struct.
 - External systems sit behind small interfaces (`collector.SystemSource`, `collector.DockerSource`) so tests use fakes instead of gopsutil or a real daemon.
 - Probe failures degrade instead of aborting. `System.Sample` returns partial metrics plus a joined error. The Docker collector keeps the last good list and sets `Err`. Temperature is optional and silently absent.
+- `internal/auth` `methodScopes` is an allowlist. Every new RPC must be added there, or it is denied with PermissionDenied. Health RPCs skip token auth but not the peer check.
+- The agent config is decoded with `KnownFields(true)`, so a new config key needs a struct field, or existing configs fail to load. Validation collects all errors at once.
+- Commands return errors wrapped with `exitcode.Wrap` to set the PRD exit codes. `main` prints the error and exits with `exitcode.Of(err)`.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 
 ## Architecture (big picture)

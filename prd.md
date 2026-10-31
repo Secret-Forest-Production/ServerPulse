@@ -509,7 +509,13 @@ collector:
   docker_stats_interval: 10s
   disk_mount_include: []           # kosong = auto (filter fs virtual)
   net_interface_exclude: ["lo", "docker0", "veth*", "br-*"]
-  docker_socket: unix:///var/run/docker.sock
+  docker_socket: unix:///var/run/docker.sock   # kosong = DOCKER_HOST / default platform
+  disable_docker: false            # true untuk node tanpa Docker (tidak terus-menerus melapor error)
+
+stream:                            # timing §7
+  interval: 2s                     # default push WatchCluster bila klien meminta 0
+  stale_after: 6s
+  offline_after: 30s
 
 actions:
   read_only: false
