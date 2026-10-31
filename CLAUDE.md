@@ -4,12 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Milestone M1 is in progress (PRD §15).
+Milestones M1 and M2 are done (PRD §15); M3 (container actions, logs, storage) is next.
 
 - **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
-- **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|validate|path`.
-- **Not done:** fallback to workers (M2). `ContainerAction` and `StreamContainerLogs` return Unimplemented; the TUI action keys only show a toast.
-- **Master mode:** serves only the local node until M2.
+- **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|add|remove|list|validate|path`.
+- **Done (M2):** master aggregation (`internal/aggregator`), CLI fallback to workers (`client.Fallback` + `internal/nodecache`), and `agent worker add|remove|list` / `agent cluster join|show-hash`.
+- **Not done:** `ContainerAction` and `StreamContainerLogs` return Unimplemented (and are not proxied by the master yet); the TUI action keys only show a toast.
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
@@ -50,6 +50,14 @@ task build:linux:amd64   # VPS
   - Every frame must be exactly terminal-sized: use `fit()` for every cell and `box()` for panels.
   - `TestRenderFitsTerminal` guards this.
   - Colors are the ANSI 16 palette, so they adapt to light and dark themes.
+- The master's `aggregator.Aggregator` implements `server.Cluster`.
+  - It runs one `client.Watcher` per worker, authenticated with the cluster token, and computes worker status from the master's receive time.
+  - `Nodes()` must list the master itself (same node_id as `GetAgentInfo`) plus each worker's `direct_address`. The CLI fallback depends on both.
+- CLI fallback flow: master watchers → `client.Fallback` (state machine VIA_MASTER ↔ DIRECT, also emits `FallbackEvent`) → TUI.
+  - The worker directory comes from `NodesEvent` (`ListNodes`) and is cached in `nodecache`. Both the dashboard and `status` refresh it.
+  - Config `endpoints[].fallback` overrides the cache.
+  - `StateAuthFailed` never triggers fallback.
+- Agent YAML edits (`internal/config/edit.go`) go through `yaml.Node` and must validate with `ParseAgent`, just like `cliconfig/edit.go`. Saving keeps the owner and permission bits (Linux build-tagged helper).
 - `client.Watcher` reports `Connected` only after the first snapshot arrives. On `Unauthenticated` it waits for `Reconnect()` and does not retry on its own.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 

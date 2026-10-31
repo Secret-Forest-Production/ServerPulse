@@ -211,6 +211,10 @@ Semua command ada di **satu binary `serverpulse`** (cobra), sehingga `--help` da
 | `serverpulse agent config validate [--config <path>]` | Validasi config tanpa menjalankan server; exit ≠ 0 bila invalid. | P0 |
 | `serverpulse agent config init [--node-id <id>] [--mode master\|worker] [--token-hash <h>] [--output <file>]` | Mencetak template config berkomentar (atau menulis ke `--output`, mode `600`). Tanpa `--token-hash` membuat token baru (dicetak ke stderr). Hasil divalidasi sebelum ditulis. | P0 |
 | `serverpulse agent check` | Diagnostik lokal: IP Tailscale terdeteksi, akses Docker socket, sensor suhu, permission file config, status storage (mount, writable, ruang kosong), keterjangkauan worker (mode master). Output ✓/✗ per item. | P1 |
+| `sudo serverpulse agent worker add NODE_ID=HOST[:PORT] [--display-name] [--no-restart]` | (Master) Tambah worker ke `agent.yaml` tanpa edit manual. Membuat `cluster_client.token` bila belum ada, menyimpan atomik (owner & mode file dipertahankan), restart + health check, lalu mencetak perintah `cluster join` siap-salin untuk worker. Menolak `${VAR}` yang tidak ter-set agar referensi env tidak tertimpa. | P0 |
+| `sudo serverpulse agent worker remove NODE_ID` / `agent worker list` | (Master) Hapus / tampilkan worker. | P1 |
+| `sudo serverpulse agent cluster join --cluster-token-hash <sha256>` | (Worker) Set `auth.cluster_token_sha256` agar master bisa menarik data; menolak token plaintext. | P0 |
+| `serverpulse agent cluster show-hash` | (Master) Cetak hash cluster token (untuk join worker baru; stdout saja, cocok untuk script). | P1 |
 | `serverpulse agent storage init --path <dir>` | Menyiapkan direktori data: membuat folder, marker `.serverpulse-storage`, owner `serverpulse` + mode `0700`, lalu mencetak drop-in systemd `ReadWritePaths=` yang perlu dipasang. | P0 |
 | `serverpulse agent storage status` | Lokasi tiap kategori, pemakaian vs kuota, ruang kosong filesystem, state (`OK`/`LOW_SPACE`/`UNAVAILABLE`/…). | P0 |
 | `serverpulse agent storage prune [--category <c>] [--older-than <durasi>] [--dry-run]` | Hapus file rotasi lama secara manual. | P1 |
@@ -421,7 +425,7 @@ CLI ◀── ContainerActionResponse / status error
                                              tetap retry master di background
 ```
 
-1. **Penemuan alamat:** saat terhubung ke Master, CLI memanggil `ListNodes` dan menyimpan `direct_address` tiap worker ke cache `~/.cache/serverpulse/nodes.json` (Windows: `%LOCALAPPDATA%\serverpulse\nodes.json`). Config CLI boleh berisi `fallback` manual yang meng-override cache.
+1. **Penemuan alamat:** saat terhubung ke Master (dashboard) maupun setiap `serverpulse status` yang berhasil, CLI memanggil `ListNodes` dan menyimpan `direct_address` tiap worker ke cache `~/.cache/serverpulse/nodes.json` (Windows: `%LOCALAPPDATA%\serverpulse\nodes.json`). Config CLI boleh berisi `fallback` manual yang meng-override cache.
 2. **Trigger:** stream ke Master putus **dan** reconnect gagal terus selama `fallback_after` (default 10 s). `UNAUTHENTICATED` **tidak** memicu fallback (masalah config, bukan ketersediaan).
 3. **Direct mode:** CLI membuka `WatchCluster` ke tiap worker. Node STB 1 ditampilkan `OFFLINE` (data terakhir redup). Banner kuning `MASTER DOWN — direct mode`. Aksi & log dikirim langsung ke worker.
 4. **Pemulihan:** CLI terus mencoba Master dengan backoff. Setelah Master mengirim **2 snapshot berturut-turut**, CLI menutup stream direct dan kembali ke `VIA_MASTER` (histeresis agar tidak bolak-balik). Log viewer yang sedang terbuka **tidak** diputus saat transisi; perpindahan berlaku untuk stream log berikutnya.

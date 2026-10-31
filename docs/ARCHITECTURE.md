@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan **bagaimana file-file saling terhubung**, supaya kamu bisa membaca, mengubah, dan menambah fitur sendiri. Untuk *apa* yang harus dibangun (requirement), lihat [`prd.md`](../prd.md). Dokumen ini fokus ke *bagaimana* kodenya bekerja saat ini.
 
-> Status saat ini (milestone M1): agent sudah jalan dan teruji di STB, dan CLI/TUI sudah jalan (dashboard, `status`, `config`). **Belum ada:** agregasi master→worker dan fallback (M2), aksi container & log stream (M3), storage layer.
+> Status saat ini: **M1 dan M2 selesai**. Agent teruji di STB; CLI/TUI, agregasi master→worker, dan fallback CLI ke worker sudah jalan. **Belum ada:** aksi container & log stream (M3), storage layer.
 
 ---
 
@@ -20,6 +20,8 @@ serverpulse/
     ├── tui/        dashboard Bubble Tea v2 (model, view, format)
     ├── agent/      command `serverpulse agent ...` + merangkai daemon + installer
     │   └── templates/   agent.yaml & unit systemd (ditanam ke binary via go:embed)
+    ├── aggregator/ (master) menarik stream dari tiap worker & menggabungkannya
+    ├── nodecache/  cache alamat worker di laptop (untuk fallback)
     ├── collector/  mengambil metrik OS (gopsutil) & daftar container (Docker)
     ├── server/     implementasi service gRPC PulseService
     ├── auth/       token, scope, interceptor gRPC, rate limit
@@ -45,6 +47,10 @@ flowchart LR
     client --> gen
     cliconfig --> config
     agent --> server
+    agent --> aggregator
+    aggregator --> client
+    aggregator --> config
+    cli --> nodecache
     agent --> collector
     agent --> auth
     agent --> config
@@ -79,6 +85,8 @@ cmd/serverpulse/main.go
             ├─ install    → newInstallCmd()    → installer.install()    (install.go)
             ├─ uninstall  → newUninstallCmd()  → installer.uninstall()  (install.go)
             ├─ token new|hash                  → auth.NewToken / auth.Hash
+            ├─ worker add|remove|list          → config.AddWorker… (cluster_cmd.go)
+            ├─ cluster join|show-hash          → config.SetClusterTokenHash… (cluster_cmd.go)
             └─ config validate|init            → config.LoadAgent / RenderConfig (template.go)
 ```
 
@@ -111,7 +119,9 @@ sequenceDiagram
 ```
 
 Poin penting:
-- **`LocalCluster{Local: col.Snapshot}`** adalah "lem" antara collector dan server. Server tidak tahu apa itu collector. Dia hanya memanggil fungsi `Local()` setiap kali butuh snapshot. Di M2, master akan memakai implementasi `server.Cluster` lain yang menggabungkan data worker.
+- **`server.Cluster`** adalah "lem" antara sumber data dan server. Server tidak tahu dari mana datanya; dia hanya memanggil `Nodes()` dan `Snapshot()`.
+  - **Worker / VPS / master tanpa worker:** `server.LocalCluster{Local: col.Snapshot}`, hanya node sendiri.
+  - **Master dengan worker:** `aggregator.Aggregator` (lihat §8b).
 - **`ctx`** dibuat oleh `signal.NotifyContext` di `cmd.go`. Saat dibatalkan, collector berhenti dan server dimatikan.
 
 ---
@@ -272,6 +282,55 @@ Run(ctx)
 
 **Aturan render:** setiap frame harus **tepat** seukuran terminal. Kalau ada baris yang lebih lebar dari layar, terminal akan membungkusnya dan seluruh layout rusak. `TestRenderFitsTerminal` mengecek ini di 7 ukuran layar dan 3 fokus panel. Jalankan test itu setiap kali kamu mengubah `view.go`.
 
+## 8b. Master: Aggregator (M2)
+
+File: [`internal/aggregator/aggregator.go`](../internal/aggregator/aggregator.go)
+
+```text
+run.go (mode master + ada workers)
+  └─ aggregator.New(Options{Local, Workers, ClusterToken, timing…})
+       └─ Run(ctx): 1 goroutine + 1 client.Watcher PER WORKER (token = cluster_client.token)
+             event SnapshotEvent → simpan {snapshot, receivedAt = jam MASTER}
+             event StateEvent    → simpan status koneksi + teks error
+             AuthFailed          → Reconnect() tiap 60 dtk (operator mungkin sedang memperbaiki config)
+  Snapshot(): [node lokal] + [tiap worker, urutan config]
+       status dihitung dari umur data: ≤ stale_after ONLINE, ≤ offline_after STALE, sisanya OFFLINE
+       worker belum pernah terhubung → placeholder OFFLINE (tetap muncul di CLI)
+  Nodes():    node lokal + tiap worker {mode WORKER, direct_address = alamat di config}
+```
+
+Kenapa memakai **jam master**? STB tanpa RTC sering salah jam saat boot, jadi timestamp dari worker tidak bisa dipercaya untuk menghitung "berapa lama sejak update terakhir".
+
+Pengaturan cluster di sisi node: master menyimpan `workers:` + `cluster_client.token` (plaintext), sedangkan worker menyimpan `auth.cluster_token_sha256`. Command `agent worker add` (di master) dan `agent cluster join` (di worker) mengedit keduanya lewat `internal/config/edit.go` tanpa merusak komentar, lalu me-restart agent.
+
+## 8c. CLI: Fallback ke Worker (M2)
+
+File: [`internal/client/fallback.go`](../internal/client/fallback.go), [`internal/nodecache/`](../internal/nodecache/)
+
+```mermaid
+flowchart LR
+    wm[Watcher home] -->|events| fb[client.Fallback]
+    fb -->|semua event diteruskan + FallbackEvent| tui[TUI Model]
+    wm -->|NodesEvent: daftar worker| cache[(nodecache nodes.json)]
+    cache -->|seed saat start| fb
+    fb -->|DIRECT: buat| wd1[Watcher home→stb-2]
+    fb -->|DIRECT: buat| wd2[Watcher home→stb-3]
+    wd1 --> fb
+    wd2 --> fb
+```
+
+State machine per endpoint master:
+
+```text
+VIA_MASTER ── master tidak Connected > fallback.after (10 dtk), BUKAN AuthFailed, ada worker ──► DIRECT
+DIRECT     ── master mengirim recover_snapshots (2) snapshot berturut-turut ──► VIA_MASTER
+```
+
+- Daftar worker diambil dari `endpoints[].fallback` di config kalau ada, dan dari cache kalau tidak.
+- Cache diisi oleh dashboard **dan** oleh `serverpulse status` setiap kali master menjawab.
+- Data di TUI disimpan per `node_id`, jadi snapshot dari watcher direct otomatis menggantikan data lama dari master. Model TUI tidak perlu tahu soal fallback, kecuali untuk banner `MASTER DOWN` dan tag `direct`.
+- `serverpulse status` memakai logika yang sama dalam sekali jalan (`collectStatus`). Baris worker diberi label `home (direct)`, dan exit code tetap 4 supaya script tahu master sedang mati.
+
 ## 9. Proto & Kode Generate
 
 ```text
@@ -332,10 +391,9 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 
 | Fitur | Mulai dari |
 | --- | --- |
-| `ContainerAction` (start/stop/restart) | Tambahkan method aksi di `collector.DockerSource` + `MobyDockerSource` (`ContainerStart/Stop/Restart` dari moby client), lalu `Server.ContainerAction`. Panggil `Docker.Refresh()` setelah sukses. Scope sudah terdaftar sebagai `admin`. |
+| `ContainerAction` (start/stop/restart) | Tambahkan method aksi di `collector.DockerSource` + `MobyDockerSource` (`ContainerStart/Stop/Restart` dari moby client), lalu `Server.ContainerAction`. Panggil `Docker.Refresh()` setelah sukses. Scope sudah terdaftar sebagai `admin`. Di master, kalau `node_id` milik worker, teruskan (proxy) ke worker memakai cluster token. |
 | `StreamContainerLogs` | Paket baru `internal/logs` (demux `stdcopy`, batching, buffer). Lihat PRD §6.4. |
 | Master agregasi (M2) | Paket baru `internal/aggregator` yang mengimplementasikan `server.Cluster`, lalu ganti `LocalCluster` di `run.go` saat `cfg.Mode == "master"`. |
-| Fallback ke worker (M2) | `runDashboard`: saat watcher `home` tidak `Connected` > 10 dtk, buat Watcher ke `direct_address` tiap worker (dari `ListNodes`, di-cache). Model tidak perlu diubah karena data disimpan per `node_id`. |
 | Aksi container di TUI (M3) | Ganti toast di `handleKey` (`s`/`x`/`r`) dengan konfirmasi `y/n` lalu panggil `ContainerAction`. |
 
 ---
@@ -348,6 +406,9 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 | Komponen yang butuh OS/Docker | Interface + implementasi palsu (`fakeSystem`, `fakeDocker`) | `collector/*_test.go` |
 | Server gRPC + auth | `bufconn` (gRPC di memori) via `newHarness()` | `server/server_test.go` |
 | Installer | Folder sementara + `fakeSystem.run` yang mencatat command | `agent/install_test.go` |
+| Edit config agent (`worker add`, `cluster join`) | Config sementara + `editEnv` palsu (tanpa root/systemd) | `agent/cluster_cmd_test.go`, `config/edit_test.go` |
+| Aggregator | Worker sungguhan di `127.0.0.1:0` + jam palsu | `aggregator/aggregator_test.go` |
+| Fallback | `handle`/`tick` dipanggil langsung dengan jam palsu; plus smoke test master + 2 worker via bufconn | `client/fallback_test.go`, `client/fallback_smoke_test.go` |
 | Config | String YAML → `ParseAgent` | `config/agent_test.go` |
 | Watcher (reconnect, auth gagal) | Server sungguhan + `bufconn`, backoff dipercepat | `client/client_test.go` |
 | TUI | Kirim event & tombol ke `Model`, lalu cek hasil `render()` (tanpa terminal) | `tui/model_test.go` |
