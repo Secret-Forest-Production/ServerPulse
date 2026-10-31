@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan **bagaimana file-file saling terhubung**, supaya kamu bisa membaca, mengubah, dan menambah fitur sendiri. Untuk *apa* yang harus dibangun (requirement), lihat [`prd.md`](../prd.md). Dokumen ini fokus ke *bagaimana* kodenya bekerja saat ini.
 
-> Status saat ini (milestone M1): agent sudah jalan dan teruji di STB. **Belum ada:** TUI/CLI client, agregasi master→worker (M2), aksi container & log stream (M3), storage layer.
+> Status saat ini (milestone M1): agent sudah jalan dan teruji di STB, dan CLI/TUI sudah jalan (dashboard, `status`, `config`). **Belum ada:** agregasi master→worker dan fallback (M2), aksi container & log stream (M3), storage layer.
 
 ---
 
@@ -14,7 +14,10 @@ serverpulse/
 ├── proto/serverpulse/v1/        ← kontrak gRPC (sumber kebenaran API)
 ├── gen/serverpulse/v1/          ← kode Go HASIL GENERATE dari proto. Jangan diedit manual
 └── internal/                    ← semua logika (tidak bisa di-import dari luar module)
-    ├── cli/        root command cobra (`serverpulse ...`)
+    ├── cli/        root command cobra (`serverpulse ...`): dashboard, status, config
+    ├── cliconfig/  baca + validasi config CLI (~/.config/serverpulse/config.yaml)
+    ├── client/     koneksi gRPC ke agent + Watcher (stream + reconnect otomatis)
+    ├── tui/        dashboard Bubble Tea v2 (model, view, format)
     ├── agent/      command `serverpulse agent ...` + merangkai daemon + installer
     │   └── templates/   agent.yaml & unit systemd (ditanam ke binary via go:embed)
     ├── collector/  mengambil metrik OS (gopsutil) & daftar container (Docker)
@@ -34,6 +37,13 @@ flowchart LR
     main --> exitcode
     cli --> agent
     cli --> version
+    cli --> tui
+    cli --> client
+    cli --> cliconfig
+    tui --> client
+    client --> auth
+    client --> gen
+    cliconfig --> config
     agent --> server
     agent --> collector
     agent --> auth
@@ -60,7 +70,9 @@ flowchart LR
 ```text
 cmd/serverpulse/main.go
   └─ cli.NewRoot()                         internal/cli/root.go
-       ├─ (tanpa subcommand) → TUI (belum ada, hanya cetak pesan)
+       ├─ (tanpa subcommand) → runDashboard()  internal/cli/dashboard.go  (lihat §8)
+       ├─ status            → getCluster() per endpoint → tabel / -o json   (status.go)
+       ├─ config init|validate|path        → cliconfig + testEndpoints()   (config.go)
        ├─ version                          → version.String()
        └─ agent.NewCommand()               internal/agent/cmd.go
             ├─ run        → newRunCmd()        → agent.Run()            (run.go)
@@ -218,7 +230,49 @@ newInstallCmd (cmd.go)
 
 ---
 
-## 8. Proto & Kode Generate
+## 8. Alur CLI Dashboard (TUI)
+
+File: [`internal/cli/dashboard.go`](../internal/cli/dashboard.go), [`internal/client/client.go`](../internal/client/client.go), [`internal/tui/`](../internal/tui/)
+
+```mermaid
+flowchart LR
+    cfg[cliconfig.Load] --> dash[runDashboard]
+    dash -->|1 per endpoint| w1[client.Watcher home]
+    dash -->|1 per endpoint| w2[client.Watcher vps]
+    w1 -->|StateEvent / SnapshotEvent| ch[(events chan)]
+    w2 --> ch
+    ch -->|waitEvent cmd| upd[Model.Update → apply]
+    upd --> view[Model.View → render]
+    keys[keyboard] --> upd
+    upd -->|R| rc[Watcher.Reconnect]
+```
+
+**Watcher** (`client.go`), satu per endpoint, jalan di goroutine sendiri:
+
+```text
+Run(ctx)
+  loop:
+    emit StateEvent{Connecting / Reconnecting(n)}
+    session():  GetAgentInfo (timeout 5 dtk)
+                WatchCluster stream → tiap pesan: emit SnapshotEvent
+                (StateConnected dikirim saat snapshot PERTAMA tiba)
+    stream putus →
+      UNAUTHENTICATED → emit AuthFailed, TUNGGU Reconnect() (tidak retry sendiri)
+      error lain      → attempt++, tunggu Backoff(attempt) = 1s,2s,4s…30s ±20%
+                        (sesi sehat > 1 menit me-reset attempt)
+```
+
+**Model** (`tui/model.go`) menyimpan snapshot terakhir **per node_id** (`nodes map`). Itu sebabnya data dari endpoint `home` (master, nanti berisi 3 STB) dan `vps` bisa digabung di satu sidebar.
+
+| File | Isi |
+| --- | --- |
+| `model.go` | State (node terpilih, fokus panel, cursor, filter, sort), `Update` (event, tick 1 dtk, tombol), `status()` (ONLINE→STALE→OFFLINE berdasarkan umur data di sisi CLI), `containers()` (filter + sort) |
+| `view.go` | `render()` memilih layout menurut lebar: **≥ 100** sidebar, **80–99** tab node, **< 80** satu panel per layar (HP). `box()` menggambar panel berukuran tepat w×h. |
+| `format.go` | Warna (palet ANSI 16 agar cocok di tema gelap/terang), `gauge`, `humanBytes`, `fit` (potong + pad, aman untuk ANSI) |
+
+**Aturan render:** setiap frame harus **tepat** seukuran terminal. Kalau ada baris yang lebih lebar dari layar, terminal akan membungkusnya dan seluruh layout rusak. `TestRenderFitsTerminal` mengecek ini di 7 ukuran layar dan 3 fokus panel. Jalankan test itu setiap kali kamu mengubah `view.go`.
+
+## 9. Proto & Kode Generate
 
 ```text
 proto/serverpulse/v1/pulse.proto  ──(task proto = buf lint + buf generate)──►  gen/serverpulse/v1/
@@ -232,9 +286,9 @@ proto/serverpulse/v1/pulse.proto  ──(task proto = buf lint + buf generate)�
 
 ---
 
-## 9. Resep: Menambah Fitur Sendiri
+## 10. Resep: Menambah Fitur Sendiri
 
-### 9.1 Menambah metrik baru (contoh: jumlah proses)
+### 10.1 Menambah metrik baru (contoh: jumlah proses)
 
 1. **Proto:** tambahkan field di `message SystemMetrics`, misalnya `uint32 process_count = 15;` (pakai nomor baru, jangan memakai ulang nomor lama).
 2. `task proto` untuk regenerate `gen/`.
@@ -242,7 +296,7 @@ proto/serverpulse/v1/pulse.proto  ──(task proto = buf lint + buf generate)�
 4. **Sample:** isi field baru di `System.Sample()` (`collector/system.go`). Kalau gagal, tambahkan ke `errs` dan jangan `return`.
 5. **Test:** tambahkan method yang sama di `fakeSystem` (`collector/system_test.go`). Kalau tidak, test tidak akan compile. Lalu tulis test-nya.
 
-### 9.2 Menambah RPC baru
+### 10.2 Menambah RPC baru
 
 1. **Proto:** `rpc NamaBaru(NamaBaruRequest) returns (NamaBaruResponse);` beserta kedua message-nya.
 2. `task proto`.
@@ -250,7 +304,7 @@ proto/serverpulse/v1/pulse.proto  ──(task proto = buf lint + buf generate)�
 4. **⚠️ Wajib:** daftarkan di `methodScopes` (`internal/auth/interceptor.go`) dengan scope minimalnya. **Kalau lupa, RPC akan selalu ditolak `PermissionDenied`.** Ini disengaja, supaya RPC baru tidak terbuka tanpa sengaja.
 5. **Test:** pakai `newHarness()` di `server/server_test.go`. Harness ini menjalankan server sungguhan di memori (`bufconn`) lengkap dengan auth.
 
-### 9.3 Menambah key di `agent.yaml`
+### 10.3 Menambah key di `agent.yaml`
 
 1. Tambahkan field ber-tag `yaml:"nama_key"` di struct yang sesuai (`config/agent.go`).
 2. Isi nilai default di `DefaultAgent()`.
@@ -260,25 +314,33 @@ proto/serverpulse/v1/pulse.proto  ──(task proto = buf lint + buf generate)�
 
 Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ada di struct** akan membuat agent menolak start.
 
-### 9.4 Menambah command CLI
+### 10.4 Menambah command CLI
 
 - Command agent masuk ke `internal/agent/cmd.go` dan didaftarkan di `NewCommand()`.
 - Command client (nanti: `status`, `logs`, ...) masuk ke `internal/cli/` dan didaftarkan di `NewRoot()`.
 - Tulis output ke `cmd.OutOrStdout()` / `cmd.ErrOrStderr()`, **bukan** `fmt.Println`, supaya bisa dites.
 - Error yang butuh kode exit khusus dibungkus `exitcode.Wrap(...)`.
 
-### 9.5 Mengerjakan fitur yang belum ada
+### 10.5 Menampilkan data baru di TUI
+
+1. Pastikan datanya sudah ada di `NodeSnapshot` (lihat 10.1).
+2. **Panel resource:** tambahkan baris di `resourceLines()` (`tui/view.go`). Pakai `row(label, persen, detail)` untuk gauge.
+3. **Kolom tabel container:** tambahkan `column{judul, lebar, fungsi_sel}` di `columns()`, di cabang lebar yang sesuai. Lebar `0` berarti mengambil sisa ruang.
+4. Tambahkan data contoh di `stbSnapshot()` (`tui/model_test.go`), lalu cek dengan `TestRenderShowsKeyData` dan `TestRenderFitsTerminal`.
+
+### 10.6 Mengerjakan fitur yang belum ada
 
 | Fitur | Mulai dari |
 | --- | --- |
 | `ContainerAction` (start/stop/restart) | Tambahkan method aksi di `collector.DockerSource` + `MobyDockerSource` (`ContainerStart/Stop/Restart` dari moby client), lalu `Server.ContainerAction`. Panggil `Docker.Refresh()` setelah sukses. Scope sudah terdaftar sebagai `admin`. |
 | `StreamContainerLogs` | Paket baru `internal/logs` (demux `stdcopy`, batching, buffer). Lihat PRD §6.4. |
 | Master agregasi (M2) | Paket baru `internal/aggregator` yang mengimplementasikan `server.Cluster`, lalu ganti `LocalCluster` di `run.go` saat `cfg.Mode == "master"`. |
-| TUI | `internal/tui` (Bubbletea), dipanggil dari `RunE` root di `internal/cli/root.go`. |
+| Fallback ke worker (M2) | `runDashboard`: saat watcher `home` tidak `Connected` > 10 dtk, buat Watcher ke `direct_address` tiap worker (dari `ListNodes`, di-cache). Model tidak perlu diubah karena data disimpan per `node_id`. |
+| Aksi container di TUI (M3) | Ganti toast di `handleKey` (`s`/`x`/`r`) dengan konfirmasi `y/n` lalu panggil `ContainerAction`. |
 
 ---
 
-## 10. Pola Test yang Dipakai
+## 11. Pola Test yang Dipakai
 
 | Yang dites | Caranya | Contoh file |
 | --- | --- | --- |
@@ -287,6 +349,8 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 | Server gRPC + auth | `bufconn` (gRPC di memori) via `newHarness()` | `server/server_test.go` |
 | Installer | Folder sementara + `fakeSystem.run` yang mencatat command | `agent/install_test.go` |
 | Config | String YAML → `ParseAgent` | `config/agent_test.go` |
+| Watcher (reconnect, auth gagal) | Server sungguhan + `bufconn`, backoff dipercepat | `client/client_test.go` |
+| TUI | Kirim event & tombol ke `Model`, lalu cek hasil `render()` (tanpa terminal) | `tui/model_test.go` |
 
 ```bash
 task test                                            # semua test
@@ -295,13 +359,15 @@ go test ./internal/collector -run TestNetRates -v    # satu test saja
 
 ---
 
-## 11. Siklus Kerja Sehari-hari
+## 12. Siklus Kerja Sehari-hari
 
 ```bash
 # ubah proto?            → task proto
 # ubah kode?             → task test
 # coba agent di laptop   → go run ./cmd/serverpulse agent run --config dev.yaml
 #                          (pakai listen: "127.0.0.1:17443" atau "tailscale:17443")
+# coba dashboard         → go run ./cmd/serverpulse --config dev-cli.yaml
+#                          (buat dengan: serverpulse config init --config dev-cli.yaml)
 # build untuk STB        → task build:linux:arm64
 # deploy/upgrade di STB  → scp bin/serverpulse-linux-arm64 user@stb-1:serverpulse
 #                          lalu: sudo ./serverpulse agent install --yes

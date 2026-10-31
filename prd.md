@@ -645,7 +645,7 @@ ui:
 * **CLI Client (TUI Frontend):**
   * Architecture Pattern: **MVU (Model-View-Update)**
   * TUI Framework: `github.com/charmbracelet/bubbletea`
-  * Styling & Components: `github.com/charmbracelet/lipgloss`, `github.com/charmbracelet/bubbles` (table, progress, spinner, help, textinput, **viewport** untuk log)
+  * Styling: **Bubble Tea v2 + Lip Gloss v2** (`charm.land/bubbletea/v2`, `charm.land/lipgloss/v2`). Tabel & gauge dirender sendiri (tanpa `bubbles`) agar layout < 80 kolom & warna per state bisa dikontrol penuh dan binary tetap kecil; `bubbles/viewport` dipertimbangkan lagi untuk log viewer (M3).
   * ANSI handling: `github.com/charmbracelet/x/ansi` (parsing & stripping non-SGR)
   * gRPC client: stream dijalankan di goroutine dan dikirim ke program via `p.Send(msg)`.
   * CLI parsing: `github.com/spf13/cobra`, satu root command untuk agent & CLI (daftar command di §4.D)

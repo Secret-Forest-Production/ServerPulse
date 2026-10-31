@@ -23,6 +23,9 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MarshalYAML writes the duration back in its readable form ("2s").
+func (d Duration) MarshalYAML() (any, error) { return time.Duration(d).String(), nil }
+
 func ParseDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if days, ok := strings.CutSuffix(s, "d"); ok {

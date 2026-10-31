@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Milestone M1 is in progress (PRD §15).
 
 - **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
-- **Not done:** the CLI client/TUI. `ContainerAction` and `StreamContainerLogs` return Unimplemented.
+- **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|validate|path`.
+- **Not done:** fallback to workers (M2). `ContainerAction` and `StreamContainerLogs` return Unimplemented; the TUI action keys only show a toast.
 - **Master mode:** serves only the local node until M2.
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
@@ -45,6 +46,11 @@ task build:linux:amd64   # VPS
   - `RenderConfig` validates its output, so a template change that produces an invalid config fails tests.
   - `installer` routes every side effect through `root`, `run`, `executable` and `health`; tests use a temp root and fake commands.
 - Commands return errors wrapped with `exitcode.Wrap` to set the PRD exit codes. `main` prints the error and exits with `exitcode.Of(err)`.
+- The TUI uses Bubble Tea/Lipgloss **v2** (`charm.land/...`), not `bubbles`. Tables and gauges are rendered by hand in `internal/tui/view.go`.
+  - Every frame must be exactly terminal-sized: use `fit()` for every cell and `box()` for panels.
+  - `TestRenderFitsTerminal` guards this.
+  - Colors are the ANSI 16 palette, so they adapt to light and dark themes.
+- `client.Watcher` reports `Connected` only after the first snapshot arrives. On `Unauthenticated` it waits for `Reconnect()` and does not retry on its own.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 
 ## Architecture (big picture)

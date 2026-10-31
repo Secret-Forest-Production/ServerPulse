@@ -12,21 +12,31 @@ import (
 )
 
 func NewRoot() *cobra.Command {
+	// --config is defined per command rather than as a persistent flag,
+	// because `serverpulse agent ...` has its own --config (the agent file).
+	var configPath string
+
 	root := &cobra.Command{
 		Use:           "serverpulse",
 		Short:         "Monitor and manage your nodes from the terminal",
+		Long:          "Without a subcommand, serverpulse opens the dashboard.",
 		Version:       version.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The TUI arrives in milestone M1 step 5.
-			fmt.Fprintln(cmd.ErrOrStderr(), "The TUI dashboard is not implemented yet. See `serverpulse --help`.")
-			return nil
+			return runDashboard(cmd, configPath)
 		},
 	}
+	root.Flags().StringVar(&configPath, "config", "", "CLI config file (default: see `serverpulse config path`)")
 	root.SetVersionTemplate(version.String() + "\n")
-	root.AddCommand(newVersionCmd(), agent.NewCommand())
+
+	status := newStatusCmd(&configPath)
+	status.Flags().StringVar(&configPath, "config", "", "CLI config file")
+	cfgCmd := newConfigCmd(&configPath)
+	cfgCmd.PersistentFlags().StringVar(&configPath, "config", "", "CLI config file")
+
+	root.AddCommand(newVersionCmd(), status, cfgCmd, agent.NewCommand())
 	return root
 }
 
@@ -38,8 +48,8 @@ func newVersionCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintln(cmd.OutOrStdout(), version.String())
-			// Remote agent versions are added with the CLI client (--local
-			// is accepted now so scripts keep working later).
+			// Remote agent versions are added later; --local is accepted
+			// now so scripts keep working.
 			_ = local
 			return nil
 		},
