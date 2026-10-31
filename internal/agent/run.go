@@ -14,6 +14,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
+	"github.com/Secret-Forest-Production/serverpulse/internal/aggregator"
 	"github.com/Secret-Forest-Production/serverpulse/internal/auth"
 	"github.com/Secret-Forest-Production/serverpulse/internal/collector"
 	"github.com/Secret-Forest-Production/serverpulse/internal/config"
@@ -47,9 +48,6 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 	mode := pulsev1.AgentMode_AGENT_MODE_WORKER
 	if cfg.Mode == "master" {
 		mode = pulsev1.AgentMode_AGENT_MODE_MASTER
-		if len(cfg.Workers) > 0 {
-			log.Warn("worker aggregation is not implemented yet (milestone M2); serving the local node only")
-		}
 	}
 
 	col := newCollector(cfg, log)
@@ -64,21 +62,35 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		advertise = lis.Addr().String()
 	}
 
+	local := &pulsev1.NodeRef{
+		NodeId:        cfg.NodeID,
+		DisplayName:   cfg.DisplayName,
+		Mode:          mode,
+		DirectAddress: advertise,
+	}
+	var cluster server.Cluster = server.LocalCluster{Ref: local, Local: col.Snapshot}
+	if cfg.Mode == "master" && len(cfg.Workers) > 0 {
+		agg := aggregator.New(aggregator.Options{
+			Local:         local,
+			LocalSnapshot: col.Snapshot,
+			Workers:       cfg.Workers,
+			Token:         cfg.ClusterClient.Token,
+			Interval:      cfg.Stream.Interval.D(),
+			StaleAfter:    cfg.Stream.StaleAfter.D(),
+			OfflineAfter:  cfg.Stream.OfflineAfter.D(),
+			Log:           log.With("component", "aggregator"),
+		})
+		go agg.Run(ctx)
+		cluster = agg
+	}
+
 	svc := server.New(server.Options{
 		NodeID:         cfg.NodeID,
 		Mode:           mode,
 		ActionsEnabled: !cfg.Actions.ReadOnly,
 		LogsEnabled:    cfg.Logs.Enabled,
 		StreamInterval: cfg.Stream.Interval.D(),
-	}, server.LocalCluster{
-		Ref: &pulsev1.NodeRef{
-			NodeId:        cfg.NodeID,
-			DisplayName:   cfg.DisplayName,
-			Mode:          mode,
-			DirectAddress: advertise,
-		},
-		Local: col.Snapshot,
-	})
+	}, cluster)
 	gs, hs := server.NewGRPCServer(svc, guard, log)
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 
