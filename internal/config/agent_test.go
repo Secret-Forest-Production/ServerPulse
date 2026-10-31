@@ -68,6 +68,17 @@ func TestParseAgentRejectsUnknownKeys(t *testing.T) {
 	}
 }
 
+func TestParseAgentExplainsPastedTokenSnippet(t *testing.T) {
+	raw := "    - name: laptop-admin\n      sha256: \"" + validHash + "\"\n      scope: admin\n"
+	_, err := ParseAgent([]byte(raw))
+	if err == nil || !strings.Contains(err.Error(), "belongs under auth:") {
+		t.Fatalf("expected snippet hint, got %v", err)
+	}
+	if _, err := ParseAgent([]byte("  \n")); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Fatalf("expected empty-file hint, got %v", err)
+	}
+}
+
 func TestValidateReportsAllProblems(t *testing.T) {
 	raw := `
 node_id: "STB_1"

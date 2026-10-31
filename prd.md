@@ -508,7 +508,7 @@ collector:
   docker_list_interval: 5s
   docker_stats_interval: 10s
   disk_mount_include: []           # kosong = auto (filter fs virtual)
-  net_interface_exclude: ["lo", "docker0", "veth*", "br-*"]
+  net_interface_exclude: ["lo", "docker0", "veth*", "br-*", "sit*", "ip6tnl*", "tunl*", "ip6gre*", "gre*"]
   docker_socket: unix:///var/run/docker.sock   # kosong = DOCKER_HOST / default platform
   disable_docker: false            # true untuk node tanpa Docker (tidak terus-menerus melapor error)
 

@@ -224,11 +224,29 @@ func convertContainers(items []container.Summary, protected func(string) bool) [
 		}
 		if it.Health != nil && it.Health.Status != container.NoHealthcheck {
 			c.Health = string(it.Health.Status)
+		} else if it.Health == nil {
+			// Older daemons (API < 1.52) omit Health from the list response.
+			c.Health = healthFromStatus(it.Status)
 		}
 		out = append(out, c)
 	}
 	slices.SortFunc(out, func(a, b *pulsev1.Container) int { return strings.Compare(a.Name, b.Name) })
 	return out
+}
+
+// healthFromStatus reads the health suffix Docker appends to the status text,
+// e.g. "Up 3 hours (healthy)" or "Up 5 seconds (health: starting)".
+func healthFromStatus(status string) string {
+	switch {
+	case strings.HasSuffix(status, "(unhealthy)"):
+		return string(container.Unhealthy)
+	case strings.HasSuffix(status, "(healthy)"):
+		return string(container.Healthy)
+	case strings.HasSuffix(status, "(health: starting)"):
+		return string(container.Starting)
+	default:
+		return ""
+	}
 }
 
 // containerName strips the leading slash Docker puts on names.

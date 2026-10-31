@@ -13,3 +13,7 @@ coverage.*
 
 # Task runner cache
 .task/
+
+# Saved tokens
+key.yml
+*.token

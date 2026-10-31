@@ -89,6 +89,22 @@ func TestConvertContainers(t *testing.T) {
 	}
 }
 
+func TestHealthFallbackForOldDaemons(t *testing.T) {
+	items := []container.Summary{
+		{ID: "1", Names: []string{"/a"}, Status: "Up 27 hours (healthy)"},
+		{ID: "2", Names: []string{"/b"}, Status: "Up 27 hours (unhealthy)"},
+		{ID: "3", Names: []string{"/c"}, Status: "Up 5 seconds (health: starting)"},
+		{ID: "4", Names: []string{"/d"}, Status: "Exited (0) 4 months ago"},
+	}
+	got := convertContainers(items, nil)
+	want := []string{"healthy", "unhealthy", "starting", ""}
+	for i, c := range got {
+		if c.Health != want[i] {
+			t.Errorf("%s: health = %q, want %q", c.Name, c.Health, want[i])
+		}
+	}
+}
+
 func TestDockerKeepsLastListOnError(t *testing.T) {
 	src := &fakeDocker{events: make(chan events.Message)}
 	src.set([]container.Summary{{ID: "a", Names: []string{"/a"}, State: container.StateRunning}}, nil)

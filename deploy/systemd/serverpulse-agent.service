@@ -1,0 +1,19 @@
+[Unit]
+Description=ServerPulse Agent
+After=network-online.target tailscaled.service docker.service
+Wants=network-online.target tailscaled.service
+
+[Service]
+User=serverpulse
+Group=docker
+ExecStart=/usr/local/bin/serverpulse agent run --config /etc/serverpulse/agent.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=serverpulse
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

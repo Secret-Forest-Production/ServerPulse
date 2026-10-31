@@ -125,7 +125,7 @@ func DefaultAgent() Agent {
 			SampleInterval:      Duration(2 * time.Second),
 			DockerListInterval:  Duration(5 * time.Second),
 			DockerStatsInterval: Duration(10 * time.Second),
-			NetInterfaceExclude: []string{"lo", "docker0", "veth*", "br-*"},
+			NetInterfaceExclude: []string{"lo", "docker0", "veth*", "br-*", "sit*", "ip6tnl*", "tunl*", "ip6gre*", "gre*"},
 		},
 		Stream: Stream{
 			Interval:     Duration(2 * time.Second),
@@ -165,8 +165,12 @@ func LoadAgent(path string) (*Agent, error) {
 }
 
 func ParseAgent(raw []byte) (*Agent, error) {
+	expanded := []byte(os.ExpandEnv(string(raw)))
+	if err := checkTopLevel(expanded); err != nil {
+		return nil, err
+	}
 	cfg := DefaultAgent()
-	dec := yaml.NewDecoder(bytes.NewReader([]byte(os.ExpandEnv(string(raw)))))
+	dec := yaml.NewDecoder(bytes.NewReader(expanded))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, err
@@ -178,6 +182,29 @@ func ParseAgent(raw []byte) (*Agent, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// checkTopLevel turns the most common editing mistakes (an empty file, or
+// pasting only the `token new` snippet) into an actionable message instead
+// of yaml's "cannot unmarshal !!seq into config.Agent".
+func checkTopLevel(raw []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 {
+		return errors.New("config is empty; start from deploy/agent.example.yaml")
+	}
+	top := doc.Content[0]
+	switch top.Kind {
+	case yaml.MappingNode:
+		return nil
+	case yaml.SequenceNode:
+		return fmt.Errorf("line %d: the file starts with a list item (\"- ...\"), but the config must start with settings like \"node_id: stb-1\". "+
+			"The snippet from `serverpulse agent token new` belongs under auth: → tokens:, not at the top of the file", top.Line)
+	default:
+		return fmt.Errorf("line %d: the config must be a set of \"key: value\" settings (e.g. \"node_id: stb-1\")", top.Line)
+	}
 }
 
 var (
