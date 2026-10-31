@@ -49,6 +49,8 @@ task build:linux:amd64   # VPS
 
 ## Architecture (big picture)
 
+`docs/ARCHITECTURE.md` (Indonesian, written for the user) walks through the file-level flows and has step-by-step recipes for adding a metric, an RPC, a config key, or a command. Keep it in sync when those flows change.
+
 **One binary, `serverpulse`** (single `cmd/serverpulse/main.go` → cobra root), plays both roles and shares one gRPC contract (`serverpulse.v1.PulseService`):
 
 - `serverpulse` with no subcommand opens the TUI. Other top-level subcommands are CLI client commands. `serverpulse agent ...` holds the daemon (`agent run`, run by systemd) and the agent tooling (token, storage, config).
