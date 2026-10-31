@@ -151,6 +151,23 @@ func TestWorkerAddGeneratesClusterTokenOnce(t *testing.T) {
 	}
 }
 
+func TestWorkerAddKeepsUnsetEnvTokenReference(t *testing.T) {
+	path := writeTestConfig(t, "master")
+	raw, _ := os.ReadFile(path)
+	ref := "cluster_client:\n  token: \"${SP_TEST_UNSET_CLUSTER_TOKEN}\"\n"
+	if err := os.WriteFile(path, append(raw, []byte(ref)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runCmd(t, newWorkerCmd((&fakeEditEnv{}).env()), "add", "stb-2=100.64.0.12", "--config", path, "--no-restart")
+	if err == nil || !strings.Contains(err.Error(), "environment variable") {
+		t.Fatalf("expected env-var error, got %v\n%s", err, out)
+	}
+	if after, _ := os.ReadFile(path); !strings.Contains(string(after), "${SP_TEST_UNSET_CLUSTER_TOKEN}") {
+		t.Fatal("the env reference must not be overwritten")
+	}
+}
+
 func TestWorkerAddOnWorkerFails(t *testing.T) {
 	path := writeTestConfig(t, "worker")
 	f := &fakeEditEnv{}

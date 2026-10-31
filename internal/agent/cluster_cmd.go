@@ -78,6 +78,13 @@ the command to run on the worker is printed.`,
 					return nil, err
 				}
 				if cur.ClusterClient.Token == "" {
+					// ParseAgent expands ${VARS}; an unset variable reads as
+					// empty. Generating a token here would silently replace
+					// the user's env reference, so refuse instead.
+					if strings.Contains(string(raw), "${") && strings.Contains(string(raw), "cluster_client") {
+						return nil, errors.New("cluster_client.token refers to an environment variable that is not set in this shell " +
+							"(sudo drops most variables); run with `sudo -E` or set the variable, so the existing token is kept")
+					}
 					tok, err := auth.NewToken()
 					if err != nil {
 						return nil, err
