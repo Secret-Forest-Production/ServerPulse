@@ -1,3 +1,4 @@
+# Installed by `serverpulse agent install`. Re-run it to update this file.
 [Unit]
 Description=ServerPulse Agent
 After=network-online.target tailscaled.service docker.service
@@ -5,8 +6,8 @@ Wants=network-online.target tailscaled.service
 
 [Service]
 User=serverpulse
-Group=docker
-ExecStart=/usr/local/bin/serverpulse agent run --config /etc/serverpulse/agent.yaml
+Group={{.Group}}
+ExecStart={{.BinPath}} agent run --config {{.ConfigPath}}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

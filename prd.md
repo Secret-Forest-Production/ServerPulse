@@ -4,7 +4,7 @@
 
 | Field | Value |
 | --- | --- |
-| Versi Dokumen | 2.3 (gRPC + Tailscale-only + fallback + container logs + configurable storage + single binary) |
+| Versi Dokumen | 2.4 (gRPC + Tailscale-only + fallback + container logs + configurable storage + single binary + self-installing agent) |
 | Tanggal | 2026-10-31 |
 | Status | Ready for implementation |
 
@@ -106,7 +106,7 @@ Semua perangkat (3 STB, VPS, laptop) sudah tergabung di tailnet yang sama.
   7. **Container Log Viewer:** Tail + follow log container secara real-time, termasuk dari worker via Master.
   8. **Master Fallback:** CLI otomatis konek langsung ke worker saat Master tidak tersedia.
   9. **Security:** Bind Tailscale-only, token auth ber-scope, audit log aksi, sanitasi output log.
-  10. **Packaging:** Satu binary per platform (`linux/arm64` STB, `linux/amd64` VPS, plus macOS/Windows untuk laptop), systemd unit, `install.sh`.
+  10. **Packaging:** Satu binary per platform (`linux/arm64` STB, `linux/amd64` VPS, plus macOS/Windows untuk laptop). Binary **meng-install dirinya sendiri** (`serverpulse agent install`): user, config dari template, systemd unit, start, dan health check.
   11. **Configurable Storage:** Lokasi penyimpanan data aplikasi bisa dipindah dari eMMC internal ke storage eksternal, dengan kuota, rotasi, dan proteksi bila drive tidak ter-mount (§4.E).
 
 * **Out of Scope:** Web UI, desktop GUI (Electron/Wails), aplikasi/target mobile, SSH terminal emulator bawaan, `docker exec`/shell ke container, manajemen image/volume/network, histori metrik persisten, alerting (lihat Future Work §14).
@@ -203,11 +203,13 @@ Semua command ada di **satu binary `serverpulse`** (cobra), sehingga `--help` da
 | Command | Fungsi | Priority |
 | --- | --- | --- |
 | `serverpulse agent run` | Menjalankan daemon (dipakai systemd). Paket TUI tidak diinisialisasi di mode ini. | P0 |
+| `sudo serverpulse agent install` | **Instalasi & upgrade satu langkah** (lihat §12.1): salin binary ke `/usr/local/bin`, buat user `serverpulse` (+ grup `docker`), tulis `agent.yaml` dari template berkomentar, pasang unit systemd, `enable` + `restart`, lalu health check. Interaktif di terminal (node ID, mode, token); non-interaktif dengan flag + `--yes`. Config yang sudah ada **dipertahankan** kecuali `--force`, sehingga menjalankan ulang = upgrade. | P0 |
+| `sudo serverpulse agent uninstall [--purge]` | Stop & hapus service; `--purge` juga menghapus config, data, binary, dan user. | P1 |
 | `serverpulse agent token new --name <n> --scope read\|admin` | Generate token acak (`spk_` + 32 byte base62). Mencetak token plaintext **sekali** + snippet YAML berisi hash untuk `auth.tokens`. | P0 |
 | `serverpulse agent token new --cluster` | Generate cluster token: plaintext untuk `cluster_client.token` di master + hash untuk `cluster_token_sha256` di worker. | P0 |
 | `serverpulse agent token hash` | Membaca token dari stdin, mencetak SHA-256 (untuk memasang token yang sudah ada ke node baru). | P1 |
 | `serverpulse agent config validate [--config <path>]` | Validasi config tanpa menjalankan server; exit ≠ 0 bila invalid. | P0 |
-| `serverpulse agent config init --mode master\|worker --node-id <id>` | Mencetak template config ke stdout, dengan IP Tailscale terdeteksi otomatis. | P1 |
+| `serverpulse agent config init [--node-id <id>] [--mode master\|worker] [--token-hash <h>] [--output <file>]` | Mencetak template config berkomentar (atau menulis ke `--output`, mode `600`). Tanpa `--token-hash` membuat token baru (dicetak ke stderr). Hasil divalidasi sebelum ditulis. | P0 |
 | `serverpulse agent check` | Diagnostik lokal: IP Tailscale terdeteksi, akses Docker socket, sensor suhu, permission file config, status storage (mount, writable, ruang kosong), keterjangkauan worker (mode master). Output ✓/✗ per item. | P1 |
 | `serverpulse agent storage init --path <dir>` | Menyiapkan direktori data: membuat folder, marker `.serverpulse-storage`, owner `serverpulse` + mode `0700`, lalu mencetak drop-in systemd `ReadWritePaths=` yang perlu dipasang. | P0 |
 | `serverpulse agent storage status` | Lokasi tiap kategori, pemakaian vs kuota, ruang kosong filesystem, state (`OK`/`LOW_SPACE`/`UNAVAILABLE`/…). | P0 |
@@ -669,10 +671,9 @@ serverpulse/
 │   ├── netutil/                   # deteksi IP Tailscale
 │   ├── config/                    # parsing & validasi
 │   └── tui/                       # model, view, update, components, fallback state machine
+├── internal/agent/templates/      # agent.yaml & unit systemd (go:embed, dipakai install/config init)
 ├── deploy/
-│   ├── systemd/serverpulse-agent.service
-│   ├── tailscale-acl.hujson
-│   └── install.sh
+│   └── tailscale-acl.hujson
 └── Makefile / Taskfile.yml
 ```
 
@@ -681,7 +682,7 @@ serverpulse/
 ## 12. Deployment & Operations
 
 * **Build:** satu binary per platform: `linux/arm64` (STB), `linux/amd64` (VPS), `darwin/arm64` & `windows/amd64` (laptop). Semua `CGO_ENABLED=0`. Rilis via GoReleaser (P2).
-* **Install di node:** `install.sh` memasang binary ke `/usr/local/bin/serverpulse`, membuat user/grup `serverpulse`, config agent ke `/etc/serverpulse/agent.yaml`, dan (opsional, `--with-cli-config`) `/etc/serverpulse/cli.yaml`. Systemd unit:
+* **Install di node:** `sudo ./serverpulse agent install` (§12.1). Tidak ada `install.sh`; template config & unit systemd tertanam di binary. Unit yang dipasang:
   ```ini
   [Unit]
   Description=ServerPulse Agent
@@ -711,13 +712,32 @@ serverpulse/
   ```
   (Prefix `-` agar unit tetap start walau path belum ada; Mount Guard yang menangani kondisi itu.)
 * **Rekomendasi menjaga eMMC (di luar aplikasi, didokumentasikan di README):** pindahkan Docker `data-root` ke drive eksternal, set `log-driver: local` / `max-size` di `daemon.json`, dan batasi journald (`SystemMaxUse=100M`). ServerPulse membantu memantau lewat panel disk, state `LOW_SPACE`, dan peringatan `serverpulse agent check` bila Docker `data-root` berada di filesystem root.
+* **Upgrade:** salin binary baru ke node lalu jalankan lagi `sudo ./serverpulse agent install --yes`. Binary diganti (write + rename, aman walau sedang berjalan), config dipertahankan, service di-restart, lalu health check.
 * **Install di laptop:** cukup salin binary ke PATH lalu `serverpulse config init`. Tidak ada agent yang berjalan.
 * **Akses CLI dari node:** binary sudah ada di semua node, jadi cukup sediakan `/etc/serverpulse/cli.yaml` di node yang ingin dipakai sebagai "station". **Rekomendasi:** minimal 2 node selain STB 1 (mis. STB 2 dan VPS), agar saat STB 1 mati masih ada titik akses dengan fallback aktif.
 * **Native, bukan container (rekomendasi):** agent di container butuh mount `/proc`, `/sys`, host network, dan Docker socket agar metrik host akurat. Image Docker opsional (P2).
 * **Observability:** log `slog` ke journald; health gRPC untuk `grpc_health_probe`.
 * **Upgrade:** urutan aman = worker (STB 2, STB 3, VPS) → master → CLI.
 
-### 12.1 Testing Strategy
+### 12.1 Alur Instalasi Node
+
+```bash
+# Laptop: build lalu kirim binary
+task build:linux:arm64
+scp bin/serverpulse-linux-arm64 user@stb-1:serverpulse
+
+# STB 1 (pertama): membuat token baru, dicetak sekali
+chmod +x serverpulse && sudo ./serverpulse agent install --node-id stb-1 --mode master
+
+# Node berikutnya: salin perintah "Install the next node" dari output STB 1
+sudo ./serverpulse agent install --node-id stb-2 --mode worker --token-hash <sha256>
+```
+
+Langkah `install`: (1) binary → `/usr/local/bin/serverpulse`; (2) user `serverpulse`, masuk grup `docker` bila ada (bila tidak: peringatan, unit memakai grup `serverpulse`); (3) `agent.yaml` dari template, `chown serverpulse`, mode `600`, divalidasi; (4) unit systemd + `daemon-reload`; (5) `enable` + `restart`; (6) health check gRPC ke alamat listen (maks 20 s, gagal → petunjuk `journalctl`, exit `4`); (7) ringkasan: alamat, token baru (sekali), perintah uji dari laptop, dan **perintah siap-salin untuk node berikutnya** (berisi `--token-hash`, dan `--cluster-token-hash` bila master punya worker).
+
+Pengaman: hanya Linux + systemd + root; `--token-hash` menolak token plaintext (`spk_…`); semua side effect lewat satu `installer` yang bisa diuji dengan root sementara & command palsu.
+
+### 12.2 Testing Strategy
 
 | Lapisan | Pendekatan |
 | --- | --- |
@@ -746,6 +766,7 @@ serverpulse/
 | 6 | Container log viewer | **Masuk MVP** | AGT-14, CLI-13, `StreamContainerLogs`, §6.4. |
 | 7 | CLI bisa dijalankan di node? | **Ya** (via SSH, termasuk dari HP) | Config bersama `/etc/serverpulse/cli.yaml`, layout < 80 kolom (CLI-10), rekomendasi station di §12. |
 | 8 | Bentuk distribusi | **Satu binary `serverpulse`** | Agent = `serverpulse agent ...`; NFR-04 jadi ≤ 35 MB; satu `cmd/serverpulse`. |
+| 9 | Instalasi node | **Binary meng-install dirinya sendiri** (setelah uji coba manual di STB 1 terbukti rawan salah) | `agent install/uninstall`, `config init` jadi P0, `install.sh` dihapus (§12.1). |
 
 **Asumsi tersisa (konfirmasi bila salah):** VPS berarsitektur `amd64`; MagicDNS aktif di tailnet (jika tidak, gunakan IP `100.x` di config).
 
@@ -769,10 +790,10 @@ serverpulse/
 
 | Milestone | Deliverable | Exit Criteria |
 | --- | --- | --- |
-| **M1 — Contract & Single Node** | `pulse.proto`, codegen, collector sistem + Docker, `WatchCluster`, bind Tailscale + token auth, CLI read-only untuk 1 endpoint. Command: `serverpulse agent run`, `serverpulse agent token new`, `serverpulse agent config validate`, `serverpulse config init/validate`, `serverpulse version`. | Dashboard menampilkan metrik & container 1 STB secara real-time dari laptop via Tailscale. |
+| **M1 — Contract & Single Node** | `pulse.proto`, codegen, collector sistem + Docker, `WatchCluster`, bind Tailscale + token auth, CLI read-only untuk 1 endpoint. Command: `serverpulse agent run`, `serverpulse agent install/uninstall`, `serverpulse agent config init/validate`, `serverpulse agent token new`, `serverpulse config init/validate`, `serverpulse version`. | Dashboard menampilkan metrik & container 1 STB secara real-time dari laptop via Tailscale. |
 | **M2 — Aggregation & Fallback** | Mode master, stream ke 2 worker, status `ONLINE/STALE/OFFLINE`, endpoint VPS, auto-reconnect, `ListNodes` + cache, direct mode. | Matikan 1 worker → OFFLINE ≤ 30 s, node lain tetap update. Matikan Master → STB 2 & 3 tampil lagi ≤ 15 s; nyalakan Master → kembali via master. |
 | **M3 — Actions & Logs** | `ContainerAction` + proxy, konfirmasi, audit log, protected containers, `StreamContainerLogs` + proxy, log viewer, sanitasi ANSI. Storage layer (STOR-01–09): data dir, mount guard, kuota, rotasi, buffer RAM, status di TUI; `storage init/status`. | Restart container di STB 3 dari laptop tercatat di log Master + worker; log `follow` dari STB 3 tampil ≤ 500 ms; token `read` ditolak untuk aksi. Audit tertulis di `/mnt/hdd/serverpulse`; cabut drive → state `UNAVAILABLE`, tidak ada file baru di eMMC, pasang lagi → buffer ter-flush. |
-| **M4 — Polish & Packaging** | Help overlay, sort/filter, responsive layout, sparkline, systemd unit, install script, ACL contoh, command non-interaktif (`status`, `nodes`, `ps`, `logs`, `doctor`, `start/stop/restart`, `completion`), `serverpulse agent check`, `serverpulse agent config init`, layout < 80 kolom, `install.sh` + `/etc/serverpulse/cli.yaml`. | Instalasi bersih di STB baru < 10 menit mengikuti README; NFR-01 & NFR-03 terpenuhi. |
+| **M4 — Polish & Packaging** | Help overlay, sort/filter, responsive layout, sparkline, systemd unit, install script, ACL contoh, command non-interaktif (`status`, `nodes`, `ps`, `logs`, `doctor`, `start/stop/restart`, `completion`), `serverpulse agent check`, layout < 80 kolom, `/etc/serverpulse/cli.yaml`. | Instalasi bersih di STB baru < 10 menit mengikuti README; NFR-01 & NFR-03 terpenuhi. |
 
 ---
 
@@ -807,3 +828,5 @@ serverpulse/
 | 25 | Agent & CLI terpisah → dua artefak, CLI tidak tersedia di node | Instalasi & akses dari node merepotkan | Satu binary `serverpulse` (§4.D) + config CLI bersama |
 | 26 | Layout minimal 80 kolom, padahal SSH dari HP umumnya 40–60 kolom | TUI tidak terbaca dari HP | Layout ultra-ringkas < 80 kolom (CLI-10) |
 | 27 | Jika CLI hanya dipakai dari STB 1, tidak ada akses saat STB 1 mati | Kehilangan akses justru saat dibutuhkan | Rekomendasi ≥ 2 station node (§12) |
+| 28 | Instalasi manual 8 langkah (user, YAML, chmod, unit, systemctl); pada uji coba nyata potongan token tertempel di luar `auth.tokens` | Setup gagal, pengguna bingung | `agent install` satu langkah + template berkomentar + pesan error yang menjelaskan (§12.1) |
+| 29 | Docker lama tidak mengirim `Health` di daftar container | Status healthy/unhealthy hilang | Fallback parsing teks status `(healthy)` / `(unhealthy)` / `(health: starting)` |

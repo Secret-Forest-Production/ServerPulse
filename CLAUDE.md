@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Milestone M1 is in progress (PRD §15).
 
-- **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|token|config validate` plus `version`.
+- **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
 - **Not done:** the CLI client/TUI. `ContainerAction` and `StreamContainerLogs` return Unimplemented.
 - **Master mode:** serves only the local node until M2.
 
@@ -40,6 +40,10 @@ task build:linux:amd64   # VPS
 - Probe failures degrade instead of aborting. `System.Sample` returns partial metrics plus a joined error. The Docker collector keeps the last good list and sets `Err`. Temperature is optional and silently absent.
 - `internal/auth` `methodScopes` is an allowlist. Every new RPC must be added there, or it is denied with PermissionDenied. Health RPCs skip token auth but not the peer check.
 - The agent config is decoded with `KnownFields(true)`, so a new config key needs a struct field, or existing configs fail to load. Validation collects all errors at once.
+- Nodes are installed by the binary itself (`sudo serverpulse agent install`; no install.sh).
+  - The agent.yaml and systemd unit templates live in `internal/agent/templates/` (go:embed).
+  - `RenderConfig` validates its output, so a template change that produces an invalid config fails tests.
+  - `installer` routes every side effect through `root`, `run`, `executable` and `health`; tests use a temp root and fake commands.
 - Commands return errors wrapped with `exitcode.Wrap` to set the PRD exit codes. `main` prints the error and exits with `exitcode.Of(err)`.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 

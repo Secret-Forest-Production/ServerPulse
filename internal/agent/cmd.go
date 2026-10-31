@@ -24,7 +24,70 @@ func NewCommand() *cobra.Command {
 		Use:   "agent",
 		Short: "Run and manage the node agent",
 	}
-	cmd.AddCommand(newRunCmd(), newTokenCmd(), newConfigCmd())
+	cmd.AddCommand(newRunCmd(), newInstallCmd(), newUninstallCmd(), newTokenCmd(), newConfigCmd())
+	return cmd
+}
+
+func newInstallCmd() *cobra.Command {
+	o := installOptions{}
+	cmd := &cobra.Command{
+		Use:   "install",
+		Short: "Install or upgrade the agent on this node (binary, user, config, systemd)",
+		Long: `Installs everything the agent needs on this Linux node and starts it:
+copies this binary to /usr/local/bin, creates the "serverpulse" user, writes
+/etc/serverpulse/agent.yaml from a commented template, installs and starts
+the systemd service, then checks that the agent answers.
+
+Run it again with a newer binary to upgrade; an existing config is kept.
+When run in a terminal without --yes, it asks for the node ID, mode and token.`,
+		Example: `  # First node (STB 1): creates a new access token
+  sudo ./serverpulse agent install --node-id stb-1 --mode master
+
+  # Other nodes: reuse the token hash printed by the first install
+  sudo ./serverpulse agent install --node-id stb-2 --mode worker --token-hash <sha256>`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := requireLinuxRoot(); err != nil {
+				return err
+			}
+			if o.NodeID == "" {
+				o.NodeID = DefaultNodeID()
+			}
+			return newSystemInstaller(cmd.InOrStdin(), cmd.OutOrStdout()).install(cmd.Context(), o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.NodeID, "node-id", "", "node ID (default: derived from hostname)")
+	f.StringVar(&o.DisplayName, "display-name", "", "display name (default: node ID)")
+	f.StringVar(&o.Mode, "mode", "worker", "master (STB 1) or worker")
+	f.StringVar(&o.Listen, "listen", "tailscale:7443", "listen address")
+	f.StringVar(&o.TokenName, "token-name", "admin", "name of the access token")
+	f.StringVar(&o.TokenScope, "token-scope", "admin", "scope of the access token: read or admin")
+	f.StringVar(&o.TokenHash, "token-hash", "", "sha256 of an existing token (default: generate a new token)")
+	f.StringVar(&o.ClusterTokenHash, "cluster-token-hash", "", "sha256 of the master's cluster token (workers)")
+	f.StringArrayVar(&o.Workers, "worker", nil, "worker to collect from, as node_id=host:port (master; repeatable)")
+	f.StringVar(&o.ConfigPath, "config", config.DefaultAgentPath, "config file path")
+	f.StringVar(&o.BinPath, "bin", defaultBinPath, "where to install the binary")
+	f.BoolVar(&o.Force, "force", false, "overwrite an existing config")
+	f.BoolVar(&o.NoStart, "no-start", false, "install without starting the service")
+	f.BoolVarP(&o.Yes, "yes", "y", false, "do not ask questions; use flags and defaults")
+	return cmd
+}
+
+func newUninstallCmd() *cobra.Command {
+	var purge bool
+	cmd := &cobra.Command{
+		Use:   "uninstall",
+		Short: "Stop and remove the agent service (--purge also removes config, data, binary and user)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := requireLinuxRoot(); err != nil {
+				return err
+			}
+			return newSystemInstaller(cmd.InOrStdin(), cmd.OutOrStdout()).uninstall(purge, defaultBinPath)
+		},
+	}
+	cmd.Flags().BoolVar(&purge, "purge", false, "also remove /etc/serverpulse, /var/lib/serverpulse, the binary and the user")
 	return cmd
 }
 
@@ -166,6 +229,57 @@ func newConfigCmd() *cobra.Command {
 		},
 	}
 	validate.Flags().StringVar(&cfgPath, "config", config.DefaultAgentPath, "agent config file")
-	cmd.AddCommand(validate)
+
+	o := installOptions{}
+	var output string
+	initCmd := &cobra.Command{
+		Use:   "init",
+		Short: "Print a commented agent.yaml template (or write it with --output)",
+		Example: `  serverpulse agent config init --node-id stb-2 --token-hash <sha256> > agent.yaml
+  sudo serverpulse agent config init --node-id stb-1 --mode master --output /etc/serverpulse/agent.yaml`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if o.NodeID == "" {
+				o.NodeID = DefaultNodeID()
+			}
+			params, tok, _, err := buildParams(o)
+			if err != nil {
+				return exitcode.Wrap(exitcode.Usage, err)
+			}
+			params.Generator = "config init"
+			raw, err := RenderConfig(params)
+			if err != nil {
+				return exitcode.Wrap(exitcode.Usage, err)
+			}
+			if tok.Plaintext != "" {
+				fmt.Fprintf(cmd.ErrOrStderr(), "New access token (shown only once, store it now): %s\n", tok.Plaintext)
+			}
+			if output == "" {
+				_, err = cmd.OutOrStdout().Write(raw)
+				return err
+			}
+			if _, err := os.Stat(output); err == nil && !o.Force {
+				return exitcode.Wrap(exitcode.Usage, fmt.Errorf("%s already exists (use --force to overwrite)", output))
+			}
+			if err := os.WriteFile(output, raw, 0o600); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.ErrOrStderr(), "Wrote %s\n", output)
+			return nil
+		},
+	}
+	f := initCmd.Flags()
+	f.StringVar(&o.NodeID, "node-id", "", "node ID (default: derived from hostname)")
+	f.StringVar(&o.Mode, "mode", "worker", "master or worker")
+	f.StringVar(&o.Listen, "listen", "tailscale:7443", "listen address")
+	f.StringVar(&o.TokenName, "token-name", "admin", "name of the access token")
+	f.StringVar(&o.TokenScope, "token-scope", "admin", "scope of the access token: read or admin")
+	f.StringVar(&o.TokenHash, "token-hash", "", "sha256 of an existing token (default: generate a new token)")
+	f.StringVar(&o.ClusterTokenHash, "cluster-token-hash", "", "sha256 of the master's cluster token (workers)")
+	f.StringArrayVar(&o.Workers, "worker", nil, "worker as node_id=host:port (master; repeatable)")
+	f.StringVar(&output, "output", "", "write to this file (mode 600) instead of stdout")
+	f.BoolVar(&o.Force, "force", false, "overwrite --output if it exists")
+
+	cmd.AddCommand(validate, initCmd)
 	return cmd
 }
