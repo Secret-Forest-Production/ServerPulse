@@ -94,10 +94,12 @@ func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error 
 		entries = cache.Load()
 	}
 	all := targets(cfg)
+	dir := newDirectory(all)
 	fbEndpoints := make([]client.FallbackEndpoint, len(all))
 	for i, t := range all {
 		override, cached, master := fallbackSeed(cfg.Endpoints[i], entries)
 		fbEndpoints[i] = client.FallbackEndpoint{Target: t, Override: override, Cached: cached, CachedMaster: master}
+		dir.seed(t.Name, override, cached)
 	}
 	fb := client.NewFallback(client.FallbackOptions{
 		Enabled:          cfg.Fallback.Enabled && !noFallback,
@@ -106,6 +108,7 @@ func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error 
 		Interval:         cfg.UI.RefreshInterval.D(),
 		Endpoints:        fbEndpoints,
 		OnNodes: func(ev client.NodesEvent) {
+			dir.learn(ev.Endpoint, client.WorkersFromRefs(ev.Nodes))
 			// Best effort: the TUI owns the terminal, so a write error has
 			// nowhere useful to go, and the cache only matters next time.
 			if cache != nil {
@@ -129,12 +132,14 @@ func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error 
 	go fb.Run(ctx, events)
 
 	model := tui.New(tui.Options{
-		Endpoints:    names,
-		NodeOrder:    cfg.UI.NodeOrder,
-		StaleAfter:   3 * cfg.UI.RefreshInterval.D(),
-		OfflineAfter: 30 * time.Second,
-		ConfigPath:   l.Path,
-		Events:       events,
+		Endpoints:      names,
+		NodeOrder:      cfg.UI.NodeOrder,
+		StaleAfter:     3 * cfg.UI.RefreshInterval.D(),
+		OfflineAfter:   30 * time.Second,
+		ConfigPath:     l.Path,
+		Events:         events,
+		Act:            actFunc(dir),
+		ConfirmActions: cfg.UI.ConfirmActions,
 		Reconnect: func() {
 			for _, w := range watchers {
 				w.Reconnect()

@@ -6,6 +6,7 @@ package aggregator
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -58,6 +59,7 @@ type Options struct {
 	NewWatcher NewWatcherFunc
 	Now        func() time.Time
 	AuthRetry  time.Duration
+	Dial       DialFunc
 }
 
 // Aggregator implements server.Cluster for a master.
@@ -79,6 +81,9 @@ type worker struct {
 	connected  bool
 	lastErr    string // short reason while disconnected
 	reportedID string // node_id the worker claims, when it differs from cfg
+
+	rpc       pulsev1.PulseServiceClient // proxy client, opened by Route
+	rpcCloser io.Closer
 }
 
 // New fills in defaults. Workers and addresses are assumed to have passed
@@ -92,6 +97,9 @@ func New(opts Options) *Aggregator {
 	}
 	if opts.AuthRetry <= 0 {
 		opts.AuthRetry = defaultAuthRetry
+	}
+	if opts.Dial == nil {
+		opts.Dial = defaultDial
 	}
 	if opts.NewWatcher == nil {
 		opts.NewWatcher = func(t client.Target, interval time.Duration, events chan<- any) (Watcher, error) {
@@ -114,6 +122,7 @@ func (a *Aggregator) Run(ctx context.Context) {
 		wg.Go(func() { a.runWorker(ctx, w) })
 	}
 	wg.Wait()
+	a.closeRoutes()
 }
 
 func (a *Aggregator) runWorker(ctx context.Context, w *worker) {

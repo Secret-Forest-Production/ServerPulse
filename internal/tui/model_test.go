@@ -171,10 +171,10 @@ func TestStatusDegradesWithAge(t *testing.T) {
 	}
 }
 
-func TestActionKeysExplainNotYetAvailable(t *testing.T) {
+func TestActionKeysWithoutActFunc(t *testing.T) {
 	m := newLoadedModel(t)
-	press(m, "x")
-	if !strings.Contains(m.toast, "M3") {
+	press(m, "1", "x")
+	if !strings.Contains(m.toast, "not available") {
 		t.Fatalf("toast = %q", m.toast)
 	}
 }

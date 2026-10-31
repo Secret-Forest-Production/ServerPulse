@@ -118,6 +118,9 @@ func (m *Model) renderFooter(w int) string {
 	if m.filtering {
 		return fit(fg(colCyan).Render("Filter: ")+m.filter+"█"+styleFaint.Render("   enter apply · esc clear"), w)
 	}
+	if line, ok := m.actionFooter(); ok {
+		return fit(line, w)
+	}
 	if m.toast != "" && m.now.Before(m.toastUntil) {
 		return fit(fg(colYellow).Render(m.toast), w)
 	}
@@ -453,7 +456,7 @@ var helpRows = [][2]string{
 	{"pgup pgdown g G", "page / jump in the container list"},
 	{"/", "filter containers by name or image (esc clears)"},
 	{"o", "change container sort"},
-	{"s x r", "start / stop / restart container (milestone M3)"},
+	{"s x r", "start / stop / restart the selected container (stop & restart ask y/N)"},
 	{"R", "reconnect all endpoints (and direct workers) now"},
 	{"?", "close this help"},
 	{"q / ctrl+c", "quit"},

@@ -69,6 +69,7 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		DirectAddress: advertise,
 	}
 	var cluster server.Cluster = server.LocalCluster{Ref: local, Local: col.Snapshot}
+	var router server.Router
 	if cfg.Mode == "master" && len(cfg.Workers) > 0 {
 		agg := aggregator.New(aggregator.Options{
 			Local:         local,
@@ -81,7 +82,14 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 			Log:           log.With("component", "aggregator"),
 		})
 		go agg.Run(ctx)
-		cluster = agg
+		cluster, router = agg, agg
+	}
+
+	// A nil *collector.Docker stored in the interface would not compare
+	// equal to nil, so only set Actor when Docker is actually enabled.
+	var actor server.Actor
+	if d := col.Docker(); d != nil {
+		actor = d
 	}
 
 	svc := server.New(server.Options{
@@ -90,6 +98,10 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		ActionsEnabled: !cfg.Actions.ReadOnly,
 		LogsEnabled:    cfg.Logs.Enabled,
 		StreamInterval: cfg.Stream.Interval.D(),
+		Actor:          actor,
+		Router:         router,
+		StopTimeout:    cfg.Actions.StopTimeout.D(),
+		Audit:          log.With("component", "audit"),
 	}, cluster)
 	gs, hs := server.NewGRPCServer(svc, guard, log)
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)

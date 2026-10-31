@@ -9,7 +9,11 @@ Milestones M1 and M2 are done (PRD §15); M3 (container actions, logs, storage) 
 - **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
 - **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|add|remove|list|validate|path`.
 - **Done (M2):** master aggregation (`internal/aggregator`), CLI fallback to workers (`client.Fallback` + `internal/nodecache`), and `agent worker add|remove|list` / `agent cluster join|show-hash`.
-- **Not done:** `ContainerAction` and `StreamContainerLogs` return Unimplemented (and are not proxied by the master yet); the TUI action keys only show a toast.
+- **Done (M3 part 1):** container actions.
+  - `ContainerAction` runs locally through `collector.Docker.Act`, or the master proxies it to a worker through `server.Router` (implemented by the aggregator).
+  - Every action is audited via `slog` (`component=audit`) on both master and worker.
+  - The TUI `s`/`x`/`r` keys ask y/N for stop/restart, routed by `cli.directory`.
+- **Not done:** `StreamContainerLogs` (M3 part 2) and the storage layer (M3 part 3).
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
@@ -79,6 +83,9 @@ task build:linux:amd64   # VPS
   - Config `endpoints[].fallback` overrides the cache.
   - `StateAuthFailed` never triggers fallback.
 - Agent YAML edits (`internal/config/edit.go`) go through `yaml.Node` and must validate with `ParseAgent`, just like `cliconfig/edit.go`. Saving keeps the owner and permission bits (Linux build-tagged helper).
+- Container references resolve by exact ID, exact name, or a unique ID prefix of 4+ chars (`Docker.Resolve`).
+  - Collector errors map to gRPC codes in `server/actions.go`: not found/ambiguous → NotFound, protected → PermissionDenied, no Docker → FailedPrecondition.
+  - Store a `*collector.Docker` in `server.Actor` only when it is non-nil (typed-nil interface pitfall).
 - `client.Watcher` reports `Connected` only after the first snapshot arrives. On `Unauthenticated` it waits for `Reconnect()` and does not retry on its own.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 

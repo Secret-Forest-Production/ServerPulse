@@ -25,6 +25,10 @@ type Options struct {
 	ConfigPath   string
 	Events       <-chan any
 	Reconnect    func()
+	// Act performs container actions; nil hides them.
+	Act ActFunc
+	// ConfirmActions asks y/N before stop and restart (ui.confirm_actions).
+	ConfirmActions bool
 }
 
 type panel int
@@ -72,6 +76,9 @@ type Model struct {
 
 	toast      string
 	toastUntil time.Time
+
+	confirm *ActionRequest // waiting for y/N
+	pending *ActionRequest // running
 
 	width, height int
 	now           time.Time
@@ -131,6 +138,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.waitEvent()
 	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
+	case actionDoneMsg:
+		m.finishAction(msg)
 	}
 	return m, nil
 }
@@ -158,6 +167,13 @@ func (m *Model) apply(ev any) {
 
 func (m *Model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
+
+	if m.confirm != nil {
+		if key == "ctrl+c" {
+			return tea.Quit
+		}
+		return m.handleConfirm(key)
+	}
 
 	if m.filtering {
 		switch key {
@@ -225,8 +241,12 @@ func (m *Model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 			m.opts.Reconnect()
 		}
 		m.showToast("Reconnecting…")
-	case "s", "x", "r":
-		m.showToast("Container actions arrive in milestone M3")
+	case "s":
+		return m.requestAction(pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_START)
+	case "x":
+		return m.requestAction(pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_STOP)
+	case "r":
+		return m.requestAction(pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_RESTART)
 	default:
 		if n, err := strconv.Atoi(key); err == nil && n >= 1 && n <= 9 {
 			if order := m.nodeOrder(); n <= len(order) {
@@ -238,9 +258,11 @@ func (m *Model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (m *Model) showToast(s string) {
+func (m *Model) showToast(s string) { m.showToastFor(s, 3*time.Second) }
+
+func (m *Model) showToastFor(s string, d time.Duration) {
 	m.toast = s
-	m.toastUntil = m.now.Add(3 * time.Second)
+	m.toastUntil = m.now.Add(d)
 }
 
 func (m *Model) moveInFocus(delta int) {

@@ -111,9 +111,9 @@ func TestReadScopeCannotRunActions(t *testing.T) {
 	_, err := h.client.ContainerAction(ctxT(t), &pulsev1.ContainerActionRequest{NodeId: "stb-2"})
 	wantCode(t, err, codes.PermissionDenied)
 
-	// Admin passes auth and reaches the (not yet implemented) handler.
+	// Admin passes auth and reaches the handler, which validates the request.
 	_, err = newHarness(t, adminToken, true).client.ContainerAction(ctxT(t), &pulsev1.ContainerActionRequest{NodeId: "stb-2"})
-	wantCode(t, err, codes.Unimplemented)
+	wantCode(t, err, codes.InvalidArgument)
 }
 
 func TestHealthNeedsNoToken(t *testing.T) {

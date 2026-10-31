@@ -331,6 +331,27 @@ DIRECT     ── master mengirim recover_snapshots (2) snapshot berturut-turut 
 - Data di TUI disimpan per `node_id`, jadi snapshot dari watcher direct otomatis menggantikan data lama dari master. Model TUI tidak perlu tahu soal fallback, kecuali untuk banner `MASTER DOWN` dan tag `direct`.
 - `serverpulse status` memakai logika yang sama dalam sekali jalan (`collectStatus`). Baris worker diberi label `home (direct)`, dan exit code tetap 4 supaya script tahu master sedang mati.
 
+## 8d. Aksi Container (M3 bagian 1)
+
+```text
+TUI tombol s / x / r  (tui/actions.go)
+  └─ requestAction: cek lokal dulu
+       container protected? token read-only? agent read_only? sudah running?
+     stop/restart → minta konfirmasi [y/N] (huruf lain = batal)
+  └─ Options.Act = cli.actFunc(directory)          (cli/actions.go)
+       directory.target(endpoint):  "home"        → alamat master
+                                    "home→stb-2"  → alamat worker (mode direct)
+  └─ gRPC ContainerAction ───────────────►  Server.ContainerAction  (server/actions.go)
+                                              node_id == node ini → Actor = collector.Docker.Act
+                                              node_id milik worker → Router.Route(node) → proxy (cluster token)
+                                              audit log di setiap node yang dilewati
+  collector.Docker.Act  (collector/actions.go)
+       Resolve(ref): ID persis / nama / awalan ID ≥ 4 karakter
+       Start/Stop/Restart lewat moby → inspect state baru → Refresh() daftar container
+```
+
+Satu `request_id` acak dibuat oleh CLI untuk setiap aksi, dan muncul di audit log master **dan** worker. Dengan begitu satu aksi bisa dilacak dari ujung ke ujung (`journalctl -u serverpulse-agent | grep <request_id>`).
+
 ## 9. Proto & Kode Generate
 
 ```text
@@ -391,7 +412,6 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 
 | Fitur | Mulai dari |
 | --- | --- |
-| `ContainerAction` (start/stop/restart) | Tambahkan method aksi di `collector.DockerSource` + `MobyDockerSource` (`ContainerStart/Stop/Restart` dari moby client), lalu `Server.ContainerAction`. Panggil `Docker.Refresh()` setelah sukses. Scope sudah terdaftar sebagai `admin`. Di master, kalau `node_id` milik worker, teruskan (proxy) ke worker memakai cluster token. |
 | `StreamContainerLogs` | Paket baru `internal/logs` (demux `stdcopy`, batching, buffer). Lihat PRD §6.4. |
 | Master agregasi (M2) | Paket baru `internal/aggregator` yang mengimplementasikan `server.Cluster`, lalu ganti `LocalCluster` di `run.go` saat `cfg.Mode == "master"`. |
 | Aksi container di TUI (M3) | Ganti toast di `handleKey` (`s`/`x`/`r`) dengan konfirmasi `y/n` lalu panggil `ContainerAction`. |

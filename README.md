@@ -44,6 +44,7 @@ ServerPulse  ● home connected  ● vps connected                              
 
 - 📊 **Metrik real-time** tiap node: CPU (total & per core), load, RAM, swap, semua disk, kecepatan jaringan, uptime, dan suhu SoC.
 - 🐳 **Daftar container Docker**: status, health (`healthy` / `unhealthy`), image, dan port. Bisa difilter dan diurutkan.
+- ▶️ **Start / stop / restart container** langsung dari dashboard, dengan konfirmasi. Semua aksi tercatat di log audit server.
 - 🖥️ **Satu dashboard untuk semua node**, dengan status ● online / ◐ stale / ○ offline.
 - 🔁 **Tahan gangguan**:
   - Koneksi yang putus tersambung lagi sendiri.
@@ -52,7 +53,7 @@ ServerPulse  ● home connected  ● vps connected                              
 - ⚙️ **Instalasi satu perintah**: binary memasang dirinya sendiri, termasuk user, config, dan service systemd.
 - 🔒 **Aman**: hanya bisa diakses lewat Tailscale, memakai token, dan token disimpan dalam bentuk hash.
 
-**Segera hadir** (lihat [Roadmap](#roadmap)): start/stop/restart container dan melihat log container langsung dari dashboard.
+**Segera hadir** (lihat [Roadmap](#roadmap)): melihat log container langsung dari dashboard.
 
 ---
 
@@ -212,6 +213,7 @@ Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS
 | `PgUp` `PgDn` / `g` `G` | Lompat di daftar container |
 | `/` | Filter container berdasarkan nama atau image (`Esc` untuk hapus filter) |
 | `o` | Ganti urutan: nama → state (bermasalah di atas) → image |
+| `s` / `x` / `r` | **Start** / **stop** / **restart** container terpilih (stop & restart minta konfirmasi `y`) |
 | `R` | Sambungkan ulang semua koneksi sekarang |
 | `?` | Bantuan |
 | `q` | Keluar |
@@ -398,7 +400,9 @@ Worker belum mengizinkan master. Di master jalankan `sudo serverpulse agent clus
 - **Hanya lewat Tailscale.** Agent hanya mendengarkan di IP Tailscale dan menolak koneksi dari jaringan lain. Port `7443` **tidak perlu** dibuka di router maupun firewall VPS.
 - **Token.**
   - Server hanya menyimpan **hash** token, bukan token aslinya.
-  - Ada dua level akses: `read` hanya bisa melihat, `admin` juga bisa melakukan aksi container (segera hadir).
+  - Ada dua level akses: `read` hanya bisa melihat, `admin` juga bisa start/stop/restart container.
+  - Container yang tidak boleh dimatikan dari dashboard (misalnya `tailscale`) didaftarkan di `actions.protected_containers` pada `agent.yaml`. Untuk mematikan semua aksi di satu node, set `actions.read_only: true`.
+  - Setiap aksi tercatat di log server: `journalctl -u serverpulse-agent | grep audit`.
   - Jangan menyimpan token di folder proyek atau menaruhnya di git.
 - **Agent tidak berjalan sebagai root.** Agent memakai user khusus `serverpulse`. Perlu diingat bahwa akses ke Docker setara dengan akses root, jadi jaga token `admin` dengan baik.
 - **Tambahan opsional:** batasi akses port `7443` lewat **Tailscale ACL**, supaya hanya laptopmu dan STB 1 yang boleh terhubung.
@@ -429,5 +433,5 @@ go run ./cmd/serverpulse agent run --config dev-agent.yaml   # coba agent di lap
 | --- | --- | --- |
 | **M1** | Agent, dashboard, instalasi satu perintah | ✅ Selesai |
 | **M2** | Master mengumpulkan data worker, fallback otomatis saat master mati | ✅ Selesai |
-| **M3** | Start / stop / restart container, log viewer real-time, pengaturan lokasi penyimpanan data | 🚧 Berikutnya |
+| **M3** | Start / stop / restart container ✅, log viewer real-time, pengaturan lokasi penyimpanan data | 🚧 Sedang dikerjakan |
 | **M4** | Grafik riwayat singkat (sparkline), perintah `logs` / `ps` / `doctor`, rilis otomatis | 📋 Rencana |

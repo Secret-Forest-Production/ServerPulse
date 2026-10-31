@@ -35,6 +35,15 @@ type Options struct {
 	LogsEnabled    bool
 	// StreamInterval is used when a WatchCluster request asks for 0.
 	StreamInterval time.Duration
+
+	// Actor runs container actions on this node; nil when Docker is off.
+	Actor Actor
+	// Router reaches other nodes (a master's workers); nil on a worker.
+	Router Router
+	// StopTimeout is how long stop/restart wait before SIGKILL.
+	StopTimeout time.Duration
+	// Audit receives one record per container action (AGT-10).
+	Audit *slog.Logger
 }
 
 const (
@@ -52,6 +61,12 @@ type Server struct {
 func New(opts Options, cluster Cluster) *Server {
 	if opts.StreamInterval <= 0 {
 		opts.StreamInterval = 2 * time.Second
+	}
+	if opts.StopTimeout <= 0 {
+		opts.StopTimeout = 10 * time.Second
+	}
+	if opts.Audit == nil {
+		opts.Audit = slog.Default()
 	}
 	return &Server{opts: opts, cluster: cluster}
 }
