@@ -17,3 +17,6 @@ coverage.*
 # Saved tokens
 key.yml
 *.token
+
+# Claude Code subagent worktrees
+.claude/worktrees/
