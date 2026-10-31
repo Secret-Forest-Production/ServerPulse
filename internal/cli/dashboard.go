@@ -12,6 +12,7 @@ import (
 	"github.com/Secret-Forest-Production/serverpulse/internal/cliconfig"
 	"github.com/Secret-Forest-Production/serverpulse/internal/client"
 	"github.com/Secret-Forest-Production/serverpulse/internal/exitcode"
+	"github.com/Secret-Forest-Production/serverpulse/internal/nodecache"
 	"github.com/Secret-Forest-Production/serverpulse/internal/tui"
 )
 
@@ -40,9 +41,41 @@ func targets(cfg *cliconfig.Config) []client.Target {
 	return out
 }
 
-// runDashboard opens the TUI: one self-reconnecting watcher per endpoint
-// feeding a shared event channel the model reads from.
-func runDashboard(cmd *cobra.Command, configPath string) error {
+// openNodeCache returns the node directory cache (PRD §6.3), or nil when no
+// cache directory can be determined; fallback then relies on the config.
+func openNodeCache(cfg *cliconfig.Config) *nodecache.Cache {
+	path, err := nodecache.DefaultPath(cfg.DataDir)
+	if err != nil {
+		return nil
+	}
+	return nodecache.New(path)
+}
+
+// fallbackSeed returns an endpoint's manual worker list (config), its
+// cached directory, and the cached master node_id.
+func fallbackSeed(ep cliconfig.Endpoint, entries map[string]nodecache.Entry) (override, cached []client.Worker, master string) {
+	for _, f := range ep.Fallback {
+		override = append(override, client.Worker{NodeID: f.NodeID, Address: f.Address})
+	}
+	e := entries[ep.Name]
+	for _, n := range e.Nodes {
+		cached = append(cached, client.Worker{NodeID: n.NodeID, Address: n.DirectAddress})
+	}
+	return override, cached, e.MasterNodeID
+}
+
+func cacheEntry(ev client.NodesEvent, now time.Time) nodecache.Entry {
+	e := nodecache.Entry{MasterNodeID: ev.MasterNodeID, UpdatedAt: now.UTC()}
+	for _, r := range ev.Nodes {
+		e.Nodes = append(e.Nodes, nodecache.Node{NodeID: r.GetNodeId(), DisplayName: r.GetDisplayName(), DirectAddress: r.GetDirectAddress()})
+	}
+	return e
+}
+
+// runDashboard opens the TUI: one self-reconnecting watcher per endpoint,
+// all feeding the fallback controller, which forwards their events (plus
+// its own) to the channel the model reads from.
+func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error {
 	l, err := loadConfig(cmd, configPath)
 	if err != nil {
 		if errors.Is(err, cliconfig.ErrNotFound) {
@@ -55,11 +88,37 @@ func runDashboard(cmd *cobra.Command, configPath string) error {
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
 
+	cache := openNodeCache(cfg)
+	var entries map[string]nodecache.Entry
+	if cache != nil {
+		entries = cache.Load()
+	}
+	all := targets(cfg)
+	fbEndpoints := make([]client.FallbackEndpoint, len(all))
+	for i, t := range all {
+		override, cached, master := fallbackSeed(cfg.Endpoints[i], entries)
+		fbEndpoints[i] = client.FallbackEndpoint{Target: t, Override: override, Cached: cached, CachedMaster: master}
+	}
+	fb := client.NewFallback(client.FallbackOptions{
+		Enabled:          cfg.Fallback.Enabled && !noFallback,
+		After:            cfg.Fallback.After.D(),
+		RecoverSnapshots: cfg.Fallback.RecoverSnapshots,
+		Interval:         cfg.UI.RefreshInterval.D(),
+		Endpoints:        fbEndpoints,
+		OnNodes: func(ev client.NodesEvent) {
+			// Best effort: the TUI owns the terminal, so a write error has
+			// nowhere useful to go, and the cache only matters next time.
+			if cache != nil {
+				_ = cache.Put(ev.Endpoint, cacheEntry(ev, time.Now()))
+			}
+		},
+	})
+
 	events := make(chan any, 64)
 	var watchers []*client.Watcher
 	var names []string
-	for _, t := range targets(cfg) {
-		w, err := client.NewWatcher(t, cfg.UI.RefreshInterval.D(), events)
+	for _, t := range all {
+		w, err := client.NewWatcher(t, cfg.UI.RefreshInterval.D(), fb.In())
 		if err != nil {
 			return fmt.Errorf("endpoint %s: %w", t.Name, err)
 		}
@@ -67,6 +126,7 @@ func runDashboard(cmd *cobra.Command, configPath string) error {
 		names = append(names, t.Name)
 		go w.Run(ctx)
 	}
+	go fb.Run(ctx, events)
 
 	model := tui.New(tui.Options{
 		Endpoints:    names,
@@ -79,6 +139,8 @@ func runDashboard(cmd *cobra.Command, configPath string) error {
 			for _, w := range watchers {
 				w.Reconnect()
 			}
+			fb.Reconnect() // direct watchers, if any are running
+
 		},
 	})
 	_, err = tea.NewProgram(model, tea.WithContext(ctx)).Run()

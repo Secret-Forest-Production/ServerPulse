@@ -139,6 +139,15 @@ type SnapshotEvent struct {
 	ReceivedAt time.Time
 }
 
+// NodesEvent carries an endpoint's node directory (ListNodes), sent once
+// per session right after GetAgentInfo succeeds. MasterNodeID is the node
+// that answered, so it can be told apart from the workers it reports.
+type NodesEvent struct {
+	Endpoint     string
+	MasterNodeID string
+	Nodes        []*pulsev1.NodeRef
+}
+
 // Watcher keeps a WatchCluster stream open to one endpoint, reconnecting
 // with exponential backoff (1s→30s, ±20% jitter). It gives up only on
 // UNAUTHENTICATED, and then waits for an explicit Reconnect.
@@ -239,6 +248,16 @@ func (w *Watcher) session(ctx context.Context) (connected bool, err error) {
 	cancel()
 	if err != nil {
 		return false, err
+	}
+
+	// Learn the node directory so the CLI can fall back to the workers
+	// when this endpoint (a master) goes down later (PRD §6.3). It is
+	// best-effort: an agent without ListNodes must still be watchable.
+	lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	nodes, lerr := w.client.ListNodes(lctx, &pulsev1.ListNodesRequest{})
+	cancel()
+	if lerr == nil {
+		w.emit(ctx, NodesEvent{Endpoint: w.target.Name, MasterNodeID: info.GetInfo().GetNodeId(), Nodes: nodes.GetNodes()})
 	}
 
 	sctx, cancel := context.WithCancel(ctx)

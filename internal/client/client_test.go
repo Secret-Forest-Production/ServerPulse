@@ -101,6 +101,21 @@ func TestWatcherStreamsSnapshots(t *testing.T) {
 	}
 }
 
+func TestWatcherEmitsNodeDirectory(t *testing.T) {
+	c, _ := startAgent(t, goodToken)
+	events := make(chan any, 16)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go newTestWatcher(c, events).Run(ctx)
+
+	ev := next(t, events, func(e any) bool { _, ok := e.(NodesEvent); return ok }).(NodesEvent)
+	if ev.Endpoint != "home" || ev.MasterNodeID != "stb-1" || len(ev.Nodes) != 1 || ev.Nodes[0].GetNodeId() != "stb-1" {
+		t.Fatalf("nodes event = %+v", ev)
+	}
+	// The directory arrives before data, and the session carries on.
+	next(t, events, isState(StateConnected))
+}
+
 func TestWatcherStopsOnAuthFailureUntilReconnect(t *testing.T) {
 	c, _ := startAgent(t, "spk_wrong")
 	events := make(chan any, 16)

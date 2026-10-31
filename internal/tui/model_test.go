@@ -227,3 +227,84 @@ func TestEmptyStateExplainsAuthFailure(t *testing.T) {
 		t.Fatalf("empty state should explain auth failure:\n%s", out)
 	}
 }
+
+// newDirectModel is newLoadedModel after the master "home" went down and
+// the CLI fell back to streaming stb-2 directly.
+func newDirectModel(t *testing.T) *Model {
+	t.Helper()
+	m := newLoadedModel(t)
+	m.apply(client.StateEvent{Endpoint: "home", State: client.StateReconnecting, Attempt: 3})
+	m.apply(client.FallbackEvent{Endpoint: "home", Active: true, Nodes: []string{"stb-2"}})
+	name := client.DirectName("home", "stb-2")
+	m.apply(client.StateEvent{Endpoint: name, State: client.StateConnected})
+	stb2 := &pulsev1.NodeSnapshot{NodeId: "stb-2", DisplayName: "STB 2", Status: pulsev1.NodeStatus_NODE_STATUS_ONLINE,
+		System: &pulsev1.SystemMetrics{CpuPercent: 3, MemPercent: 40}}
+	m.apply(client.SnapshotEvent{Endpoint: name, ReceivedAt: t0, Snapshot: &pulsev1.ClusterSnapshot{Nodes: []*pulsev1.NodeSnapshot{stb2}}})
+	m.now = t0
+	return m
+}
+
+func TestDirectModeBannerAndTag(t *testing.T) {
+	m := newDirectModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	out := ansi.Strip(m.render())
+	if !strings.Contains(out, "MASTER DOWN — direct mode (home)") {
+		t.Fatalf("banner missing:\n%s", out)
+	}
+	if !strings.Contains(out, "STB 2 direct") {
+		t.Fatalf("sidebar should tag the direct node:\n%s", out)
+	}
+	if strings.Contains(out, "STB 1 direct") || strings.Contains(out, "vps direct") {
+		t.Fatal("only direct nodes are tagged")
+	}
+
+	// The direct watcher's own state drives the node's status; the
+	// master's node goes offline with its endpoint.
+	if st := m.status(m.nodes["stb-2"]); st != pulsev1.NodeStatus_NODE_STATUS_ONLINE {
+		t.Fatalf("direct node status = %v", st)
+	}
+	if st := m.status(m.nodes["stb-1"]); st != pulsev1.NodeStatus_NODE_STATUS_OFFLINE {
+		t.Fatalf("master node status = %v", st)
+	}
+
+	// Medium layout: the tab bar uses the short marker.
+	m.Update(tea.WindowSizeMsg{Width: 85, Height: 24})
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "STB 2 ⇢") {
+		t.Fatalf("tab bar should mark the direct node:\n%s", out)
+	}
+
+	// Back via master: banner gone, master data replaces the direct copy.
+	m.apply(client.StateEvent{Endpoint: "home", State: client.StateConnected})
+	stb2 := &pulsev1.NodeSnapshot{NodeId: "stb-2", DisplayName: "STB 2", Status: pulsev1.NodeStatus_NODE_STATUS_ONLINE}
+	m.apply(client.SnapshotEvent{Endpoint: "home", ReceivedAt: t0, Snapshot: &pulsev1.ClusterSnapshot{Nodes: []*pulsev1.NodeSnapshot{stbSnapshot(), stb2}}})
+	m.apply(client.FallbackEvent{Endpoint: "home", Active: false})
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 40})
+	out = ansi.Strip(m.render())
+	if strings.Contains(out, "MASTER DOWN") || strings.Contains(out, "direct") {
+		t.Fatalf("banner and tag should be gone after recovery:\n%s", out)
+	}
+	if !strings.Contains(out, "R reconnect") {
+		t.Fatal("key hints should come back")
+	}
+}
+
+func TestDirectModeRenderFitsTerminal(t *testing.T) {
+	sizes := []struct{ w, h int }{{140, 40}, {100, 30}, {90, 30}, {80, 24}, {60, 20}, {45, 16}, {40, 15}, {20, 6}}
+	for _, sz := range sizes {
+		for _, focus := range []panel{panelNodes, panelResources, panelContainers} {
+			m := newDirectModel(t)
+			press(m, "2") // select the direct node
+			m.focus = focus
+			m.Update(tea.WindowSizeMsg{Width: sz.w, Height: sz.h})
+			lines := strings.Split(m.render(), "\n")
+			if len(lines) != sz.h {
+				t.Errorf("%dx%d focus %d: %d lines", sz.w, sz.h, focus, len(lines))
+			}
+			for i, l := range lines {
+				if w := lipgloss.Width(l); w > sz.w {
+					t.Errorf("%dx%d focus %d: line %d is %d wide: %q", sz.w, sz.h, focus, i, w, ansi.Strip(l))
+				}
+			}
+		}
+	}
+}
