@@ -1,0 +1,278 @@
+syntax = "proto3";
+
+package serverpulse.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1;pulsev1";
+
+// PulseService is implemented by every agent (master, worker, VPS).
+// A worker reports a cluster containing only itself; the master reports
+// itself plus all of its workers and proxies node-scoped calls to them.
+service PulseService {
+  // Agent identity, version, capabilities and the caller's token scope.
+  rpc GetAgentInfo(GetAgentInfoRequest) returns (GetAgentInfoResponse);
+
+  // Nodes known by this endpoint. The master includes each worker's
+  // direct_address so the CLI can fall back to it when the master is down.
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+
+  // One-shot snapshot (non-interactive commands).
+  rpc GetCluster(GetClusterRequest) returns (GetClusterResponse);
+
+  // Periodic snapshots. The first message is sent immediately.
+  rpc WatchCluster(WatchClusterRequest) returns (stream WatchClusterResponse);
+
+  // Start/stop/restart a container. Requires admin scope.
+  rpc ContainerAction(ContainerActionRequest) returns (ContainerActionResponse);
+
+  // Tail and optionally follow container logs. Requires read scope.
+  rpc StreamContainerLogs(StreamContainerLogsRequest) returns (stream StreamContainerLogsResponse);
+}
+
+// ---------- Info ----------
+
+message GetAgentInfoRequest {}
+
+message GetAgentInfoResponse {
+  AgentInfo info = 1;
+}
+
+enum AgentMode {
+  AGENT_MODE_UNSPECIFIED = 0;
+  AGENT_MODE_MASTER = 1;
+  AGENT_MODE_WORKER = 2;
+}
+
+enum TokenScope {
+  TOKEN_SCOPE_UNSPECIFIED = 0;
+  TOKEN_SCOPE_READ = 1;
+  TOKEN_SCOPE_ADMIN = 2;
+}
+
+message AgentInfo {
+  string node_id = 1;
+  string version = 2; // build semver, e.g. "0.3.1"
+  string api_version = 3; // "v1"
+  AgentMode mode = 4;
+  TokenScope caller_scope = 5;
+  bool actions_enabled = 6; // false when the agent is read_only
+  bool logs_enabled = 7;
+}
+
+message ListNodesRequest {}
+
+message NodeRef {
+  string node_id = 1;
+  string display_name = 2;
+  AgentMode mode = 3;
+  string direct_address = 4; // e.g. "stb-2:7443" (MagicDNS) or "100.x.x.12:7443"
+}
+
+message ListNodesResponse {
+  repeated NodeRef nodes = 1;
+}
+
+// ---------- Snapshot ----------
+
+message GetClusterRequest {}
+
+message GetClusterResponse {
+  ClusterSnapshot snapshot = 1;
+}
+
+message WatchClusterRequest {
+  // Requested push interval; the server clamps it to [1s, 60s]. 0 = server default.
+  uint32 interval_ms = 1;
+  // Empty = all nodes.
+  repeated string node_ids = 2;
+}
+
+message WatchClusterResponse {
+  ClusterSnapshot snapshot = 1;
+}
+
+message ClusterSnapshot {
+  string source_node_id = 1; // the endpoint that produced this snapshot
+  google.protobuf.Timestamp generated_at = 2;
+  repeated NodeSnapshot nodes = 3;
+}
+
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_ONLINE = 1;
+  NODE_STATUS_STALE = 2;
+  NODE_STATUS_OFFLINE = 3;
+}
+
+message NodeSnapshot {
+  string node_id = 1;
+  string display_name = 2;
+  string hostname = 3;
+  NodeStatus status = 4;
+  google.protobuf.Timestamp last_seen = 5;
+  SystemMetrics system = 6;
+  repeated Container containers = 7;
+  string docker_error = 8; // set when Docker is unreachable
+  string error = 9; // master→worker connection error, if any
+  HostInfo host = 10;
+  StorageStatus storage = 11;
+}
+
+message HostInfo {
+  string os = 1; // e.g. "Armbian 24.5"
+  string kernel = 2;
+  string arch = 3; // "arm64", "amd64"
+  uint32 cpu_cores = 4;
+  string agent_version = 5;
+}
+
+message SystemMetrics {
+  double cpu_percent = 1;
+  repeated double cpu_per_core_percent = 2;
+  double load1 = 3;
+  double load5 = 4;
+  double load15 = 5;
+
+  uint64 mem_total_bytes = 6;
+  uint64 mem_used_bytes = 7;
+  double mem_percent = 8;
+  uint64 swap_total_bytes = 9;
+  uint64 swap_used_bytes = 10;
+
+  repeated DiskUsage disks = 11;
+  repeated NetInterface net = 12;
+
+  uint64 uptime_seconds = 13;
+  optional double temperature_celsius = 14;
+}
+
+message DiskUsage {
+  string mountpoint = 1;
+  string device = 2;
+  string fstype = 3;
+  uint64 total_bytes = 4;
+  uint64 used_bytes = 5;
+  double used_percent = 6;
+}
+
+message NetInterface {
+  string name = 1;
+  uint64 rx_bytes_per_sec = 2;
+  uint64 tx_bytes_per_sec = 3;
+  uint64 rx_bytes_total = 4;
+  uint64 tx_bytes_total = 5;
+}
+
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  CONTAINER_STATE_CREATED = 1;
+  CONTAINER_STATE_RUNNING = 2;
+  CONTAINER_STATE_PAUSED = 3;
+  CONTAINER_STATE_RESTARTING = 4;
+  CONTAINER_STATE_REMOVING = 5;
+  CONTAINER_STATE_EXITED = 6;
+  CONTAINER_STATE_DEAD = 7;
+}
+
+message Container {
+  string id = 1; // full ID; the CLI shows 12 characters
+  string name = 2;
+  string image = 3;
+  ContainerState state = 4;
+  string status_text = 5; // e.g. "Up 3 hours (healthy)"
+  string health = 6; // "", "healthy", "unhealthy", "starting"
+  google.protobuf.Timestamp created_at = 7;
+  repeated string ports = 8; // e.g. "0.0.0.0:8080->80/tcp"
+  optional double cpu_percent = 9;
+  optional uint64 mem_usage_bytes = 10;
+  optional uint64 mem_limit_bytes = 11;
+  google.protobuf.Timestamp stats_at = 12;
+  bool protected = 13; // actions blocked by config
+}
+
+// ---------- Storage ----------
+
+enum StorageState {
+  STORAGE_STATE_UNSPECIFIED = 0;
+  STORAGE_STATE_OK = 1;
+  STORAGE_STATE_LOW_SPACE = 2; // below min_free; non-critical categories paused
+  STORAGE_STATE_QUOTA_REACHED = 3; // pruning old files
+  STORAGE_STATE_UNAVAILABLE = 4; // not mounted / marker missing; buffering in RAM
+  STORAGE_STATE_ERROR = 5; // not writable, I/O error, lock failure
+}
+
+message StorageCategoryUsage {
+  string name = 1; // "audit", "logs", "state", "history"
+  string path = 2;
+  bool enabled = 3;
+  uint64 used_bytes = 4;
+  uint64 quota_bytes = 5;
+}
+
+message StorageStatus {
+  string data_dir = 1;
+  StorageState state = 2;
+  string message = 3;
+  uint64 used_bytes = 4;
+  uint64 quota_bytes = 5;
+  uint64 fs_free_bytes = 6;
+  uint64 fs_total_bytes = 7;
+  uint64 buffered_bytes = 8; // held in RAM while UNAVAILABLE
+  uint64 dropped_entries = 9; // dropped because the RAM buffer was full
+  repeated StorageCategoryUsage categories = 10;
+}
+
+// ---------- Actions ----------
+
+enum ContainerActionType {
+  CONTAINER_ACTION_TYPE_UNSPECIFIED = 0;
+  CONTAINER_ACTION_TYPE_START = 1;
+  CONTAINER_ACTION_TYPE_STOP = 2;
+  CONTAINER_ACTION_TYPE_RESTART = 3;
+}
+
+message ContainerActionRequest {
+  string node_id = 1;
+  string container_id = 2;
+  ContainerActionType action = 3;
+  string request_id = 4; // client-generated UUID, used for audit
+}
+
+message ContainerActionResponse {
+  string request_id = 1;
+  ContainerState new_state = 2;
+  string message = 3;
+}
+
+// ---------- Logs ----------
+
+message StreamContainerLogsRequest {
+  string node_id = 1;
+  string container_id = 2;
+  uint32 tail_lines = 3; // 0 = default (200); server clamps to 5000
+  bool follow = 4;
+  google.protobuf.Timestamp since = 5; // optional
+  bool include_stdout = 6; // both false = both streams
+  bool include_stderr = 7;
+}
+
+enum LogStream {
+  LOG_STREAM_UNSPECIFIED = 0;
+  LOG_STREAM_STDOUT = 1;
+  LOG_STREAM_STDERR = 2;
+}
+
+message LogEntry {
+  google.protobuf.Timestamp timestamp = 1;
+  LogStream stream = 2;
+  string line = 3; // valid UTF-8, no trailing newline
+  bool truncated = 4; // line exceeded 16 KiB and was cut
+}
+
+// One batch of log lines (≤100 lines or ≤100 ms).
+message StreamContainerLogsResponse {
+  repeated LogEntry entries = 1;
+  uint64 dropped_lines = 2; // dropped since the previous batch because the client was slow
+  bool tty = 3; // container runs with a TTY; stdout/stderr are not separated
+}

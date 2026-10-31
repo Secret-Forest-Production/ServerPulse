@@ -1,0 +1,76 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project status
+
+Milestone M1 is in progress (PRD §15). The proto/codegen and `internal/collector` exist; the server, config, auth, and CLI do not exist yet.
+
+`prd.md` (written in Indonesian; the user communicates in Indonesian) is the source of truth for requirements. When a requirement changes, update `prd.md` and keep its cross-references consistent: Req IDs (`AGT-`, `CLI-`, `STOR-`, `SEC-`, `NFR-`), config examples in §9, command reference in §4.D, milestones in §15, Appendix A. The proto is **not** duplicated in the PRD: `proto/serverpulse/v1/pulse.proto` is authoritative.
+
+## Commands
+
+The dev machine is Windows with no `make`, so use [Task](https://taskfile.dev) (`go install github.com/go-task/task/v3/cmd/task@latest`). Tools from `go install` land in `$(go env GOPATH)/bin`.
+
+```bash
+task tools            # install pinned buf / protoc-gen-go / protoc-gen-go-grpc
+task proto            # buf lint + buf generate → gen/serverpulse/v1 (generated code is committed)
+task proto:breaking   # buf breaking against main; proto must stay additive within v1
+task test             # go test ./...
+go test ./internal/collector -run TestNetRates -v   # single test
+task build               # current platform → bin/
+task build:linux:arm64   # STB; always CGO_ENABLED=0
+task build:linux:amd64   # VPS
+```
+
+`-race` needs cgo, which is unavailable on the Windows dev box; run race tests on Linux/CI. To check that the Linux targets still compile, run `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...`.
+
+## Conventions
+
+- Module: `github.com/Secret-Forest-Production/serverpulse`. Go 1.26+ (recent grpc/buf require it).
+- Proto follows `buf lint` STANDARD: every RPC has its own `XxxRequest`/`XxxResponse` that wraps domain types (e.g. `WatchClusterResponse{snapshot}`).
+- Docker access uses `github.com/moby/moby/client` + `github.com/moby/moby/api` (the successor to `github.com/docker/docker/client`). Its methods take an options struct and return a `XxxResult` struct.
+- External systems sit behind small interfaces (`collector.SystemSource`, `collector.DockerSource`) so tests use fakes instead of gopsutil or a real daemon.
+- Probe failures degrade instead of aborting. `System.Sample` returns partial metrics plus a joined error. The Docker collector keeps the last good list and sets `Err`. Temperature is optional and silently absent.
+- Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
+
+## Architecture (big picture)
+
+**One binary, `serverpulse`** (single `cmd/serverpulse/main.go` → cobra root), plays both roles and shares one gRPC contract (`serverpulse.v1.PulseService`):
+
+- `serverpulse` with no subcommand opens the TUI. Other top-level subcommands are CLI client commands. `serverpulse agent ...` holds the daemon (`agent run`, run by systemd) and the agent tooling (token, storage, config).
+- `serverpulse config` manages the CLI config; `serverpulse agent config` manages the agent config.
+- Agent mode must not trigger TUI package init side effects (terminal queries, goroutines), so the agent RSS target still holds.
+- The CLI also runs on the nodes themselves (over SSH, including from a phone at < 80 columns). It reads the shared `/etc/serverpulse/cli.yaml` and still dials Tailscale addresses, never `localhost`.
+
+Roles:
+
+- **Agent** runs on every node (3× arm64 STB + 1 VPS) in either `master` or `worker` mode.
+  - Every agent implements the *same* service. A worker reports a "cluster" containing only itself. The master (STB 1) reports itself plus STB 2/3.
+  - The master gets worker data by calling each worker's own `WatchCluster` stream, one goroutine per worker. It proxies `ContainerAction` and `StreamContainerLogs` to the owning worker by `node_id`.
+- **CLI** (Bubbletea MVU TUI + cobra subcommands) opens streams to two endpoints: the master and the VPS. The VPS is never routed through the master.
+  - gRPC stream goroutines feed the TUI via `p.Send(msg)`. Data is merged by `node_id`.
+
+Cross-cutting rules that span multiple packages:
+
+- **Transport is Tailscale only.** The agent binds only to a Tailscale IP, and an interceptor rejects non-Tailscale peers. gRPC uses insecure transport credentials plus per-RPC bearer tokens: `RequireTransportSecurity() == false`, tokens are stored as SHA-256 hashes, and scopes are `read` and `admin`. The master authenticates to workers with a separate `cluster_token`. TLS is P2 only.
+- **Master fallback.** The CLI caches worker `direct_address` values from `ListNodes`.
+  - If the master stays unreachable for `fallback_after` (10 s), the CLI streams directly to the workers.
+  - It returns to the master after 2 consecutive snapshots from it.
+  - `UNAUTHENTICATED` must never trigger fallback.
+  - One-shot CLI commands use the same routing and fallback logic.
+- **Health status is computed from receive time**, not worker timestamps (STBs have no RTC, so clock skew is common).
+- **Container logs**:
+  - Docker output is demuxed with `stdcopy` for non-TTY containers.
+  - Lines are batched (≤ 100 lines or ≤ 100 ms) and truncated at 16 KiB.
+  - Each stream has a bounded 1000-line buffer that drops the oldest lines and reports `dropped_lines`.
+  - Each agent allows at most 4 concurrent streams.
+  - Text is made valid UTF-8 before marshalling.
+  - The CLI strips all non-SGR ANSI escape sequences (terminal-injection guard).
+  - Log contents are never written to the agent's own logs.
+- **Storage** (`internal/storage`): STB eMMC is small and wears out.
+  - All persisted data (audit, optional file logs, state, history) lives under a configurable `data_dir`, with a quota and rotation per category.
+  - **Mount guard:** with `require_mount: true`, the agent writes only if the `.serverpulse-storage` marker exists *and* `data_dir` is on a different device (`st_dev`) than `/`. Otherwise it buffers in RAM and never falls back to writing to eMMC.
+  - The systemd unit uses `ProtectSystem=strict`, so an external `data_dir` needs a `ReadWritePaths=` drop-in. The unit deliberately does **not** use `RequiresMountsFor=`.
+- **Proto evolution:** changes are additive only within `v1`. Use `optional` for fields that may be absent (e.g. temperature, per-container stats).
+- **CLI exit codes** are part of the contract (0–7, PRD §4.D).

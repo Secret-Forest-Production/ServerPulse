@@ -1,0 +1,15 @@
+# Build output
+/bin/
+/dist/
+*.exe
+
+# Test & coverage
+*.out
+coverage.*
+
+# Local configs that may contain tokens
+*.local.yaml
+.env
+
+# Task runner cache
+.task/
