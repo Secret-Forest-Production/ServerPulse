@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this de Opus 5.5 <noreply@anthropic.com>repository.
 
 ## Project status
 
@@ -14,6 +14,27 @@ Milestones M1 and M2 are done (PRD §15); M3 (container actions, logs, storage) 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
 `prd.md` (written in Indonesian; the user communicates in Indonesian) is the source of truth for requirements. When a requirement changes, update `prd.md` and keep its cross-references consistent: Req IDs (`AGT-`, `CLI-`, `STOR-`, `SEC-`, `NFR-`), config examples in §9, command reference in §4.D, milestones in §15, Appendix A. The proto is **not** duplicated in the PRD: `proto/serverpulse/v1/pulse.proto` is authoritative.
+
+## Git workflow (user rule, mandatory)
+
+**Never create commits yourself.** That means no `git commit`, `git merge` (it creates commits), `git tag`, `git push`, `--amend`, or `rebase`. Subagents follow the same rule: in a worktree they leave their changes uncommitted.
+
+When work is ready, give the user the commands to run, as **PowerShell**:
+
+- `git add` with explicit paths, never `-A` without listing what it includes.
+- `git commit` with the message in a single-quoted here-string. The closing `'@` must be at column 0.
+- The message ends with the attribution trailer line.
+
+```powershell
+git add internal/foo/bar.go internal/foo/bar_test.go
+git commit -m @'
+Short summary line
+
+Body explaining why.
+'@
+```
+
+Read-only git commands (`status`, `diff`, `log`, `show`) are fine to run.
 
 ## Commands
 
