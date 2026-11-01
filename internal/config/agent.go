@@ -92,11 +92,69 @@ type Storage struct {
 	Paths          map[string]string          `yaml:"paths"`
 }
 
+// StorageCategory is one category as written in the file. Unset fields
+// take the category's default (see StorageCategories), so
+// `audit: { max_size: 64MB }` keeps audit enabled.
 type StorageCategory struct {
-	Enabled    bool     `yaml:"enabled"`
+	Enabled    *bool    `yaml:"enabled"`
 	MaxSize    ByteSize `yaml:"max_size"`
 	RotateSize ByteSize `yaml:"rotate_size"`
 	Retention  Duration `yaml:"retention"`
+}
+
+// ResolvedCategory is a storage category with every default applied.
+type ResolvedCategory struct {
+	Enabled    bool
+	MaxSize    uint64 // 0 = no own quota (still counts toward storage.max_size)
+	RotateSize uint64 // 0 = never rotated (state)
+	Retention  time.Duration
+}
+
+// StorageCategoryNames lists the categories in display order.
+var StorageCategoryNames = []string{"audit", "logs", "state", "history"}
+
+const day = 24 * time.Hour
+
+// defaultCategories follows PRD §4.E.1 and the §9.1 example.
+var defaultCategories = map[string]ResolvedCategory{
+	"audit":   {Enabled: true, MaxSize: 128 << 20, RotateSize: 10 << 20, Retention: 90 * day},
+	"logs":    {Enabled: false, MaxSize: 256 << 20, RotateSize: 10 << 20, Retention: 7 * day},
+	"state":   {Enabled: true},
+	"history": {Enabled: false, MaxSize: 128 << 20, RotateSize: 10 << 20, Retention: 7 * day},
+}
+
+// StorageCategories returns every known category with defaults applied to
+// whatever the file left unset.
+func (s Storage) StorageCategories() map[string]ResolvedCategory {
+	out := make(map[string]ResolvedCategory, len(defaultCategories))
+	for name, def := range defaultCategories {
+		r := def
+		if c, ok := s.Categories[name]; ok {
+			if c.Enabled != nil {
+				r.Enabled = *c.Enabled
+			}
+			if c.MaxSize > 0 {
+				r.MaxSize = uint64(c.MaxSize)
+			}
+			if c.RotateSize > 0 {
+				r.RotateSize = uint64(c.RotateSize)
+			}
+			if c.Retention > 0 {
+				r.Retention = c.Retention.D()
+			}
+		}
+		out[name] = r
+	}
+	return out
+}
+
+// CategoryPath is where a category's files live: storage.paths.<name>, or
+// <data_dir>/<name>.
+func (s Storage) CategoryPath(name string) string {
+	if p := s.Paths[name]; p != "" {
+		return p
+	}
+	return strings.TrimRight(s.DataDir, "/\\") + "/" + name
 }
 
 type Worker struct {
@@ -292,17 +350,48 @@ func (c *Agent) Validate() error {
 	if c.Storage.OnUnavailable != "memory" && c.Storage.OnUnavailable != "drop" {
 		add("storage.on_unavailable must be \"memory\" or \"drop\"")
 	}
-	var catTotal ByteSize
-	for name, cat := range c.Storage.Categories {
-		switch name {
-		case "audit", "logs", "state", "history":
-		default:
-			add("storage.categories: unknown category %q", name)
+	for name := range c.Storage.Categories {
+		if _, ok := defaultCategories[name]; !ok {
+			add("storage.categories: unknown category %q (known: %s)", name, strings.Join(StorageCategoryNames, ", "))
+		}
+	}
+	for name, p := range c.Storage.Paths {
+		if _, ok := defaultCategories[name]; !ok {
+			add("storage.paths: unknown category %q", name)
+		}
+		if !strings.HasPrefix(p, "/") && !isWindowsAbs(p) {
+			add("storage.paths.%s must be an absolute path", name)
+		}
+	}
+	if c.Storage.MaxSize == 0 {
+		add("storage.max_size must be > 0")
+	}
+	if c.Storage.MinFreePercent < 0 || c.Storage.MinFreePercent >= 100 {
+		add("storage.min_free_percent must be between 0 and 100")
+	}
+	if c.Storage.FlushInterval <= 0 {
+		add("storage.flush_interval must be > 0")
+	}
+	if c.Storage.OnUnavailable == "memory" && c.Storage.MemoryBuffer == 0 {
+		add("storage.memory_buffer must be > 0 when on_unavailable is memory")
+	}
+	var catTotal uint64
+	cats := c.Storage.StorageCategories()
+	for _, name := range StorageCategoryNames {
+		cat := cats[name]
+		if !cat.Enabled {
+			continue
 		}
 		catTotal += cat.MaxSize
+		if cat.RotateSize > 0 && cat.MaxSize > 0 && cat.RotateSize > cat.MaxSize {
+			add("storage.categories.%s: rotate_size (%d) must be <= max_size (%d)", name, cat.RotateSize, cat.MaxSize)
+		}
 	}
-	if catTotal > c.Storage.MaxSize {
-		add("storage.categories: sum of max_size (%d) exceeds storage.max_size (%d)", catTotal, c.Storage.MaxSize)
+	if catTotal > uint64(c.Storage.MaxSize) {
+		add("storage.categories: max_size of the enabled categories adds up to %d, more than storage.max_size (%d)", catTotal, c.Storage.MaxSize)
+	}
+	if (c.Log.Output == "file" || c.Log.Output == "both") && !cats["logs"].Enabled {
+		add("log.output %q writes to the storage category \"logs\"; set storage.categories.logs.enabled: true", c.Log.Output)
 	}
 
 	if c.Mode == "master" {

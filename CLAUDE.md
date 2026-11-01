@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Milestones M1 and M2 are done (PRD §15). M3 parts 1 (container actions) and 2 (container logs) are done; part 3 (storage) is next.
+Milestones M1, M2 and M3 are done (PRD §15); M4 (polish & packaging) is next.
 
 - **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
 - **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|add|remove|list|validate|path`.
@@ -17,7 +17,11 @@ Milestones M1 and M2 are done (PRD §15). M3 parts 1 (container actions) and 2 (
   - `StreamContainerLogs` runs locally through `collector.Docker.StreamLogs` → `internal/logs`, or the master relays a worker's stream unchanged.
   - The TUI opens the viewer with `l`/`Enter` (`internal/tui/logview.go`); lines go through `internal/termsafe` before they are stored.
 - **Done (versioning):** `version.Compare`/`Older` parse `git describe` versions; the TUI flags agents older than the CLI (`⚠ outdated`) and API mismatches, and `serverpulse version` lists every node's agent version via `collectStatus`.
-- **Not done:** the storage layer (M3 part 3). The `storage:` config is parsed and validated but nothing writes to `data_dir` yet.
+- **Done (M3 part 3):** storage (`internal/storage`).
+  - Audit goes to journald and `audit/audit.jsonl`; `log.output: file|both` writes the agent log to `logs/agent.jsonl`; the master saves worker snapshots to `state/workers.pb`.
+  - `agent storage init --path` (marker, chown, systemd drop-in, config edit, restart) and `agent storage status` (exit 7 when unavailable).
+  - The snapshot carries `NodeSnapshot.storage`; the TUI shows a `STORE` row and a red ⚠ in the sidebar.
+- **Not done (P1/P2):** `agent storage migrate|prune`, the `history` category, `serverpulse storage`.
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
@@ -134,6 +138,8 @@ Cross-cutting rules that span multiple packages:
   - The CLI strips all non-SGR ANSI escape sequences (terminal-injection guard).
   - Log contents are never written to the agent's own logs.
 - **Storage** (`internal/storage`): STB eMMC is small and wears out.
+  - `Append`/`WriteState`/`Status` are safe from any goroutine; all disk I/O runs on the `Run` goroutine (and in `Open`). Never log while holding the store mutex: the agent log can write back into the store.
+  - Category defaults live in `config.StorageCategories()` (`enabled` is `*bool` so a partial category keeps its defaults).
   - All persisted data (audit, optional file logs, state, history) lives under a configurable `data_dir`, with a quota and rotation per category.
   - **Mount guard:** with `require_mount: true`, the agent writes only if the `.serverpulse-storage` marker exists *and* `data_dir` is on a different device (`st_dev`) than `/`. Otherwise it buffers in RAM and never falls back to writing to eMMC.
   - The systemd unit uses `ProtectSystem=strict`, so an external `data_dir` needs a `ReadWritePaths=` drop-in. The unit deliberately does **not** use `RequiresMountsFor=`.

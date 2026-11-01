@@ -388,6 +388,10 @@ func (i *installer) uninstall(purge bool, binPath string) error {
 	if err := os.Remove(i.path(unitPath)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	// The storage drop-in (`agent storage init`) belongs to the unit.
+	if err := os.RemoveAll(i.path(unitPath + ".d")); err != nil {
+		return err
+	}
 	if _, err := i.run("systemctl", "daemon-reload"); err != nil {
 		return err
 	}

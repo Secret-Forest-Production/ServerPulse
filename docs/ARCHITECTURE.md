@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan **bagaimana file-file saling terhubung**, supaya kamu bisa membaca, mengubah, dan menambah fitur sendiri. Untuk *apa* yang harus dibangun (requirement), lihat [`prd.md`](../prd.md). Dokumen ini fokus ke *bagaimana* kodenya bekerja saat ini.
 
-> Status saat ini: **M1 dan M2 selesai**, M3 bagian 1 (aksi container) dan bagian 2 (log container) selesai. Agent teruji di STB; CLI/TUI, agregasi master→worker, fallback CLI ke worker, aksi, dan log viewer sudah jalan. **Belum ada:** storage layer (M3 bagian 3).
+> Status saat ini: **M1, M2, dan M3 selesai** (aksi container, log container, storage layer). Berikutnya M4.
 
 ---
 
@@ -25,6 +25,7 @@ serverpulse/
     ├── nodecache/  cache alamat worker di laptop (untuk fallback)
     ├── collector/  mengambil metrik OS (gopsutil) & daftar container (Docker)
     ├── logs/       (agent) baca log Docker: demux, potong baris, batch, buffer
+    ├── storage/    (agent) data_dir: audit, log file, state; kuota, rotasi, mount guard
     ├── server/     implementasi service gRPC PulseService
     ├── auth/       token, scope, interceptor gRPC, rate limit
     ├── config/     baca + validasi agent.yaml
@@ -400,6 +401,41 @@ CLI:    version.Compare(agent, cli)  → TUI: "⚠ outdated" (tui/view.go), ⚠ 
 - `dev`, hash tanpa tag, dan string aneh **tidak bisa dibandingkan**, sehingga tidak pernah memunculkan peringatan (aman saat `go run`).
 - `serverpulse version` memakai `collectStatus` yang sama dengan `status` (termasuk fallback ke worker), dengan getter yang memanggil `GetAgentInfo` lalu `GetCluster`.
 
+## 8g. Storage (M3 bagian 3)
+
+```text
+agent run (agent/cmd.go)
+  storage.Open(FromConfig(cfg.Storage))     cek lokasi sekali (mount guard, lock, ruang kosong)
+  logger = agentLogger(...)                 log.output file/both → store.Writer("logs")
+  Run(ctx, cfg, log, store)                 (agent/run.go)
+    go store.Run(...)                       satu-satunya goroutine yang menulis ke disk
+    audit logger = journald + store.Writer("audit")      (agent/loghandler.go: fanout)
+    aggregator.State = store                worker snapshot → state/workers.pb tiap 15 menit
+    collector.Storage = store.Status        → NodeSnapshot.storage → TUI baris STORE
+    SIGHUP → store.Recheck()
+
+store.Append(kategori, baris)               dari goroutine mana pun; tidak pernah blok ke disk
+  kategori mati / LOW_SPACE untuk logs     → dibuang (dihitung di dropped_entries)
+  storage tidak tersedia + on_unavailable: drop → dibuang
+  selain itu → antrean RAM (maks memory_buffer; penuh → buang logs dulu, audit terakhir)
+  audit, atau antrean ≥ 64 KB → flush sekarang; lainnya tiap flush_interval
+
+store.Run
+  flush:  rotasi bila file aktif > rotate_size (rename + gzip)
+          makeRoom: hapus file rotasi tertua sampai muat di kuota kategori & total;
+                    kalau tetap tidak muat → buang entri lama dari batch (kuota tidak pernah dilewati)
+          append (+ fsync untuk audit/state)
+  check (tiap 30 s / SIGHUP): mount guard → lock .lock → ruang kosong → buat folder kategori → retensi
+```
+
+Hal yang perlu diingat:
+
+- **Mount guard** (`require_mount: true`): store hanya menulis kalau file `.serverpulse-storage` ada **dan** folder itu ada di device lain dari `/`. Dengan `require_mount`, store tidak pernah membuat folder apa pun, karena folder yang hilang artinya drive belum ter-mount.
+- Store **tidak boleh logging sambil memegang mutex**: log agent sendiri bisa masuk lagi ke store (`log.output: file`), jadi itu akan deadlock.
+- `agent storage status` memakai `storage.Inspect`: pemeriksaan yang sama tanpa membuat folder, lock, atau menulis apa pun.
+- `agent storage init` mengikuti pola `worker add`: semua efek samping lewat `storageEnv` (turunan `editEnv`), jadi test memakai folder sementara.
+- Worker yang dipulihkan dari `state/workers.pb` selalu dilaporkan `OFFLINE` sampai worker itu menjawab lagi. Jam STB tidak punya RTC, jadi umur data dari file tidak bisa dipercaya setelah reboot.
+
 ## 9. Proto & Kode Generate
 
 ```text
@@ -460,7 +496,8 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 
 | Fitur | Mulai dari |
 | --- | --- |
-| Storage layer (M3 bagian 3) | Paket baru `internal/storage`. Config `storage:` sudah dibaca & divalidasi di `config/agent.go`; lihat PRD §4.E. |
+| Kategori `history` (P2) | `storage.Store.Append(storage.History, …)` sudah ada jalurnya; tinggal sampler metrik + `fileBase` sudah memakai `history`. |
+| `agent storage migrate` / `prune` (P1) | `internal/agent/storage_cmd.go`; pakai `storage.rotatedFiles` dan cek lock dengan `lockDir`. |
 | `serverpulse logs <node>/<container>` (M4) | Command baru di `internal/cli` yang memakai routing + fallback dari `status`, lalu `StreamContainerLogs` dan `termsafe.Sanitize` untuk setiap baris. |
 
 ---
@@ -481,6 +518,7 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 | TUI | Kirim event & tombol ke `Model`, lalu cek hasil `render()` (tanpa terminal) | `tui/model_test.go` |
 | Log stream (agent) | `fakeSource` mengembalikan byte stream Docker buatan (frame `stdcopy` dibuat manual); klien lambat disimulasikan dengan `send` yang diblokir | `logs/logs_test.go` |
 | Log viewer TUI | `fakeStream` berisi antrean batch; `pump()` menjalankan `tea.Cmd` berulang seperti runtime Bubble Tea | `tui/logview_test.go` |
+| Storage | Folder sementara + disk/jam/device palsu lewat `Options`; `flush()` dan `check()` dipanggil langsung | `storage/storage_test.go` |
 
 ```bash
 task test                                            # semua test

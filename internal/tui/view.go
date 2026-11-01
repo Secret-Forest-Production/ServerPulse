@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -190,7 +191,7 @@ func (m *Model) nodeTabs(w int) string {
 		if isDirect(e) {
 			label += " ⇢" // short form of the sidebar's "direct" tag
 		}
-		if m.outdated(e.snap) {
+		if m.outdated(e.snap) || storageTrouble(e.snap) {
 			label += " ⚠"
 		}
 		s := statusGlyph(m.status(e)) + " " + label
@@ -217,6 +218,9 @@ func (m *Model) nodeListLines(w int) []string {
 		}
 		if m.outdated(e.snap) {
 			name += fg(colYellow).Render(" ⚠")
+		}
+		if storageTrouble(e.snap) {
+			name += fg(colRed).Render(" ⚠")
 		}
 		lines = append(lines, marker+statusGlyph(m.status(e))+" "+name)
 
@@ -321,7 +325,59 @@ func (m *Model) resourceLines(e *nodeEntry, w int) []string {
 			fg(colGreen).Render("↓ ")+fit(humanRate(n.GetRxBytesPerSec()), 10)+
 			fg(colBlue).Render("↑ ")+humanRate(n.GetTxBytesPerSec()))
 	}
+	return append(lines, storageLines(e.snap.GetStorage(), labelW, wide)...)
+}
+
+// storageLines is the agent's own storage (STOR-09):
+// "STORE /mnt/hdd/serverpulse  120M / 512M  ● OK", plus the reason when it
+// is not OK.
+func storageLines(st *pulsev1.StorageStatus, labelW int, wide bool) []string {
+	if st == nil || st.GetState() == pulsev1.StorageState_STORAGE_STATE_UNSPECIFIED {
+		return nil // an agent from before the storage layer
+	}
+	label, col := storageLabel(st.GetState())
+	line := fit("STORE", labelW) + fg(col).Render("● "+label)
+	usage := humanBytes(st.GetUsedBytes()) + " / " + humanBytes(st.GetQuotaBytes())
+	if wide {
+		line += "  " + usage + "  " + styleFaint.Render(st.GetDataDir())
+	} else {
+		line += "  " + usage
+	}
+	if b := st.GetBufferedBytes(); b > 0 {
+		line += fg(colYellow).Render("  " + humanBytes(b) + " in RAM")
+	}
+	if d := st.GetDroppedEntries(); d > 0 {
+		line += styleFaint.Render(fmt.Sprintf("  %d dropped", d))
+	}
+	lines := []string{line}
+	if msg := st.GetMessage(); msg != "" && st.GetState() != pulsev1.StorageState_STORAGE_STATE_OK {
+		lines = append(lines, fit("", labelW)+fg(col).Render(msg))
+	}
 	return lines
+}
+
+func storageLabel(s pulsev1.StorageState) (string, color.Color) {
+	switch s {
+	case pulsev1.StorageState_STORAGE_STATE_OK:
+		return "OK", colGreen
+	case pulsev1.StorageState_STORAGE_STATE_LOW_SPACE:
+		return "LOW SPACE", colYellow
+	case pulsev1.StorageState_STORAGE_STATE_QUOTA_REACHED:
+		return "QUOTA", colYellow
+	case pulsev1.StorageState_STORAGE_STATE_UNAVAILABLE:
+		return "UNAVAILABLE", colRed
+	default:
+		return "ERROR", colRed
+	}
+}
+
+// storageTrouble is the sidebar badge condition (STOR-09).
+func storageTrouble(n *pulsev1.NodeSnapshot) bool {
+	switch n.GetStorage().GetState() {
+	case pulsev1.StorageState_STORAGE_STATE_LOW_SPACE, pulsev1.StorageState_STORAGE_STATE_UNAVAILABLE, pulsev1.StorageState_STORAGE_STATE_ERROR:
+		return true
+	}
+	return false
 }
 
 func (m *Model) containerTitle(e *nodeEntry) string {

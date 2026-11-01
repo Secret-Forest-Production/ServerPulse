@@ -170,6 +170,36 @@ func SetClusterTokenHash(raw []byte, sha256 string) ([]byte, error) {
 	return encodeValidated(doc)
 }
 
+// SetStorageDataDir points storage.data_dir at dir and sets
+// storage.require_mount, creating the storage mapping if needed (for
+// `serverpulse agent storage init`).
+func SetStorageDataDir(raw []byte, dir string, requireMount bool) ([]byte, error) {
+	doc, root, err := parseDoc(raw)
+	if err != nil {
+		return nil, err
+	}
+	st := mappingValue(root, "storage")
+	if st == nil {
+		st = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		insertAfter(root, "logs", scalar("storage"), st)
+	} else if st.Kind != yaml.MappingNode {
+		*st = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: st.HeadComment, LineComment: st.LineComment}
+	}
+	setScalar(st, "data_dir", dir)
+	setPlain(st, "require_mount", "!!bool", fmt.Sprint(requireMount))
+	return encodeValidated(doc)
+}
+
+// setPlain is setScalar for unquoted values (booleans, numbers).
+func setPlain(m *yaml.Node, key, tag, value string) {
+	if v := mappingValue(m, key); v != nil {
+		*v = yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value,
+			HeadComment: v.HeadComment, LineComment: v.LineComment, FootComment: v.FootComment}
+		return
+	}
+	m.Content = append(m.Content, scalar(key), &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value})
+}
+
 func parseDoc(raw []byte) (*yaml.Node, *yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(raw, &doc); err != nil {

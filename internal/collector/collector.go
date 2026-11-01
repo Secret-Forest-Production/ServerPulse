@@ -17,6 +17,8 @@ type Options struct {
 	DisplayName    string
 	AgentVersion   string
 	SampleInterval time.Duration
+	// Storage reports the agent's storage status (STOR-09); nil omits it.
+	Storage func() *pulsev1.StorageStatus
 }
 
 type systemSample struct {
@@ -108,6 +110,9 @@ func (c *Collector) Snapshot() *pulsev1.NodeSnapshot {
 	}
 	if h := c.hostname.Load(); h != nil {
 		ns.Hostname = *h
+	}
+	if c.opts.Storage != nil {
+		ns.Storage = c.opts.Storage()
 	}
 	if s := c.latest.Load(); s != nil {
 		ns.System = s.metrics

@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
+	"os/signal"
 	"slices"
+	"syscall"
 	"time"
 
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -20,6 +23,7 @@ import (
 	"github.com/Secret-Forest-Production/serverpulse/internal/config"
 	"github.com/Secret-Forest-Production/serverpulse/internal/netutil"
 	"github.com/Secret-Forest-Production/serverpulse/internal/server"
+	"github.com/Secret-Forest-Production/serverpulse/internal/storage"
 	"github.com/Secret-Forest-Production/serverpulse/internal/version"
 )
 
@@ -28,9 +32,9 @@ const (
 	gracefulStopWait = 5 * time.Second
 )
 
-// Run starts the collector and gRPC server and blocks until ctx is
-// cancelled, then shuts down gracefully.
-func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
+// Run starts the collector, storage and gRPC server and blocks until ctx
+// is cancelled, then shuts down gracefully, flushing storage last.
+func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger, store *storage.Store) error {
 	tokens := make([]auth.TokenConfig, 0, len(cfg.Auth.Tokens))
 	for _, t := range cfg.Auth.Tokens {
 		tokens = append(tokens, auth.TokenConfig{Name: t.Name, SHA256: t.SHA256, Scope: t.Scope})
@@ -50,7 +54,21 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		mode = pulsev1.AgentMode_AGENT_MODE_MASTER
 	}
 
-	col := newCollector(cfg, log)
+	// Storage outlives the gRPC server so the last audit records and
+	// worker state are flushed after every handler has returned.
+	storeCtx, stopStore := context.WithCancel(context.WithoutCancel(ctx))
+	storeDone := make(chan struct{})
+	go func() {
+		store.Run(storeCtx)
+		close(storeDone)
+	}()
+	defer func() {
+		stopStore()
+		<-storeDone
+	}()
+	go recheckOnHangup(ctx, store)
+
+	col := newCollector(cfg, log, store)
 	go col.Run(ctx)
 
 	lis, err := listenWithRetry(ctx, cfg.Listen, log)
@@ -80,6 +98,7 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 			StaleAfter:    cfg.Stream.StaleAfter.D(),
 			OfflineAfter:  cfg.Stream.OfflineAfter.D(),
 			Log:           log.With("component", "aggregator"),
+			State:         store,
 		})
 		go agg.Run(ctx)
 		cluster, router = agg, agg
@@ -102,7 +121,7 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		Actor:          actor,
 		Router:         router,
 		StopTimeout:    cfg.Actions.StopTimeout.D(),
-		Audit:          log.With("component", "audit"),
+		Audit:          auditLogger(log, store),
 		Logs:           logStreamer,
 		MaxLogStreams:  cfg.Logs.MaxStreams,
 		DefaultTail:    cfg.Logs.DefaultTail,
@@ -137,7 +156,23 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 	return nil
 }
 
-func newCollector(cfg *config.Agent, log *slog.Logger) *collector.Collector {
+// recheckOnHangup re-checks storage on SIGHUP, e.g. right after mounting
+// the drive, instead of waiting up to 30 s (STOR-08).
+func recheckOnHangup(ctx context.Context, store *storage.Store) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-hup:
+			store.Recheck()
+		}
+	}
+}
+
+func newCollector(cfg *config.Agent, log *slog.Logger, store *storage.Store) *collector.Collector {
 	sys := collector.NewSystem(collector.GopsutilSource{}, collector.SystemOptions{
 		DiskMountInclude:    cfg.Collector.DiskMountInclude,
 		NetInterfaceExclude: cfg.Collector.NetInterfaceExclude,
@@ -162,6 +197,7 @@ func newCollector(cfg *config.Agent, log *slog.Logger) *collector.Collector {
 		DisplayName:    cfg.DisplayName,
 		AgentVersion:   version.Version,
 		SampleInterval: cfg.Collector.SampleInterval.D(),
+		Storage:        store.Status,
 	}, sys, dock, log.With("component", "collector"))
 }
 

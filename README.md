@@ -45,6 +45,8 @@ ServerPulse  ● home connected  ● vps connected                              
 - 📊 **Metrik real-time** tiap node: CPU (total & per core), load, RAM, swap, semua disk, kecepatan jaringan, uptime, dan suhu SoC.
 - 🐳 **Daftar container Docker**: status, health (`healthy` / `unhealthy`), image, dan port. Bisa difilter dan diurutkan.
 - ▶️ **Start / stop / restart container** langsung dari dashboard, dengan konfirmasi. Semua aksi tercatat di log audit server.
+- 📜 **Log container real-time** (`l` di dashboard): follow, cari, filter stderr, termasuk container di worker lewat master.
+- 💾 **Penyimpanan data yang ramah eMMC**: audit dan log agent bisa dipindah ke HDD/SSD USB, dibatasi ukurannya, dan tidak pernah jatuh ke eMMC saat drive tidak ter-mount.
 - 🖥️ **Satu dashboard untuk semua node**, dengan status ● online / ◐ stale / ○ offline.
 - 🔁 **Tahan gangguan**:
   - Koneksi yang putus tersambung lagi sendiri.
@@ -53,7 +55,7 @@ ServerPulse  ● home connected  ● vps connected                              
 - ⚙️ **Instalasi satu perintah**: binary memasang dirinya sendiri, termasuk user, config, dan service systemd.
 - 🔒 **Aman**: hanya bisa diakses lewat Tailscale, memakai token, dan token disimpan dalam bentuk hash.
 
-**Segera hadir** (lihat [Roadmap](#roadmap)): melihat log container langsung dari dashboard.
+**Segera hadir** (lihat [Roadmap](#roadmap)): grafik riwayat singkat, perintah `logs` / `ps` / `doctor`.
 
 ---
 
@@ -240,6 +242,8 @@ Di dalam log viewer:
 | `direct` di samping node | Data diambil langsung dari node itu karena master sedang mati |
 | ⚠ di samping node, `⚠ outdated` di judul | Agent di node itu lebih tua dari CLI-mu. Fitur baru (mis. log) bisa gagal di sana; update node tersebut |
 | `⚠ api v2≠v1` di baris atas | Endpoint memakai versi API berbeda dari CLI. Samakan versinya |
+| `STORE` di panel resource | Penyimpanan data agent: pemakaian / kuota dan state (`OK`, `LOW SPACE`, `QUOTA`, `UNAVAILABLE`, `ERROR`) |
+| ⚠ merah di samping node | Penyimpanan data node itu bermasalah (drive tidak ter-mount, disk hampir penuh, tidak bisa ditulis) |
 | Bar hijau / kuning / merah | Pemakaian < 70 % / 70–89 % / ≥ 90 % |
 | Suhu hijau / kuning / merah | < 60 °C / 60–74 °C / ≥ 75 °C |
 
@@ -281,6 +285,8 @@ Di dalam log viewer:
 | `sudo serverpulse agent cluster join --cluster-token-hash H` | (worker) Izinkan master mengambil data dari node ini |
 | `sudo serverpulse agent cluster show-hash` | (master) Tampilkan hash untuk join worker baru |
 | `serverpulse agent token new --name X --scope read\|admin` | Buat token akses baru |
+| `sudo serverpulse agent storage init --path DIR` | Pindahkan data agent ke DIR (mis. HDD USB), lalu restart |
+| `sudo serverpulse agent storage status` | Lokasi, pemakaian, kuota, dan state penyimpanan |
 | `sudo -u serverpulse serverpulse agent config validate` | Cek config agent |
 | `systemctl status serverpulse-agent` | Status service |
 | `journalctl -u serverpulse-agent -f` | Lihat log agent |
@@ -296,6 +302,7 @@ Di dalam log viewer:
 | `4` | Server tidak bisa dihubungi |
 | `5` | Node / container tidak ditemukan |
 | `6` | Tidak diizinkan (scope token kurang) |
+| `7` | Penyimpanan bermasalah (drive tidak ter-mount, tidak bisa ditulis) |
 
 ---
 
@@ -366,6 +373,41 @@ Node yang ditandai `⚠` belum di-upgrade. Tanda yang sama muncul di dashboard.
 
 ---
 
+## Penyimpanan Data
+
+Agent menyimpan beberapa hal ke disk:
+
+| Kategori | Isi | Default |
+| --- | --- | --- |
+| `audit` | Catatan setiap start/stop/restart dan setiap pembukaan log container (siapa, kapan, container apa) | aktif, maks 128 MB, disimpan 90 hari |
+| `logs` | Log agent sendiri ke file (selain journald), kalau `log.output: file` atau `both` | mati |
+| `state` | Data terakhir tiap worker, supaya dashboard langsung terisi setelah master restart | aktif |
+
+Semuanya ada di `/var/lib/serverpulse` (eMMC). File dirotasi tiap 10 MB lalu dikompres gzip, dan total ukurannya tidak pernah melewati `max_size` (default 512 MB).
+
+### Memindahkan ke HDD/SSD USB (disarankan untuk STB)
+
+eMMC STB kecil dan bisa aus. Pindahkan data ke drive eksternal dengan satu perintah. Pakai **folder di dalam drive**, bukan titik mount-nya langsung:
+
+```bash
+sudo serverpulse agent storage init --path /mnt/hdd/serverpulse
+sudo serverpulse agent storage status
+```
+
+Perintah itu:
+1. membuat folder dan file penanda `.serverpulse-storage`;
+2. mengizinkan service menulis ke sana (drop-in systemd);
+3. mengubah `storage.data_dir` di `agent.yaml`, dan menyalakan `require_mount` kalau folder itu ada di drive lain;
+4. me-restart agent.
+
+Data lama di `/var/lib/serverpulse` tidak dipindahkan. Perintah itu mencetak cara menyalinnya kalau ada.
+
+**Kalau drive tidak ter-mount** (dicabut, gagal mount saat boot), agent tetap jalan normal: monitoring, aksi, dan log container tetap bisa dipakai. Agent **tidak menulis apa pun** ke folder mount yang kosong di eMMC. Data ditahan di RAM (maks 8 MB) dan ditulis begitu drive kembali. Agent mengecek ulang tiap 30 detik; `sudo systemctl kill -s HUP serverpulse-agent` memaksa cek sekarang. Di dashboard, node itu ditandai ⚠ merah dan baris `STORE` menampilkan `UNAVAILABLE`.
+
+Pengaturan lain (kuota, retensi, lokasi per kategori) ada di bagian `storage:` pada `agent.yaml`; lihat `prd.md` §9.1.
+
+---
+
 ## Lokasi File
 
 | File | Isi |
@@ -373,6 +415,8 @@ Node yang ditandai `⚠` belum di-upgrade. Tanda yang sama muncul di dashboard.
 | `/usr/local/bin/serverpulse` | Program (di server) |
 | `/etc/serverpulse/agent.yaml` | Config agent. Ada komentar penjelasan di dalamnya. |
 | `/etc/systemd/system/serverpulse-agent.service` | Service systemd |
+| `/etc/systemd/system/serverpulse-agent.service.d/storage.conf` | Izin menulis ke folder data di luar `/var/lib/serverpulse` (dibuat oleh `storage init`) |
+| `/var/lib/serverpulse/` | Data agent: `audit/`, `logs/`, `state/` (atau folder yang diset dengan `storage init`) |
 | `/etc/serverpulse/cli.yaml` | Config dashboard bersama di server (kalau dibuat dengan `--system`) |
 | `~/.config/serverpulse/config.yaml` | Config dashboard (Linux/macOS) |
 | `%APPDATA%\serverpulse\config.yaml` | Config dashboard (Windows) |
@@ -493,5 +537,5 @@ task dev:tui       # dashboard ke agent itu (terminal lain)
 | --- | --- | --- |
 | **M1** | Agent, dashboard, instalasi satu perintah | ✅ Selesai |
 | **M2** | Master mengumpulkan data worker, fallback otomatis saat master mati | ✅ Selesai |
-| **M3** | Start / stop / restart container ✅, log viewer real-time ✅, pengaturan lokasi penyimpanan data | 🚧 Sedang dikerjakan |
+| **M3** | Start / stop / restart container, log viewer real-time, pengaturan lokasi penyimpanan data | ✅ Selesai |
 | **M4** | Grafik riwayat singkat (sparkline), perintah `logs` / `ps` / `doctor`, rilis otomatis | 📋 Rencana |

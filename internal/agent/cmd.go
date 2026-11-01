@@ -16,6 +16,7 @@ import (
 	"github.com/Secret-Forest-Production/serverpulse/internal/auth"
 	"github.com/Secret-Forest-Production/serverpulse/internal/config"
 	"github.com/Secret-Forest-Production/serverpulse/internal/exitcode"
+	"github.com/Secret-Forest-Production/serverpulse/internal/storage"
 )
 
 // NewCommand returns the `serverpulse agent` command tree.
@@ -24,7 +25,7 @@ func NewCommand() *cobra.Command {
 		Use:   "agent",
 		Short: "Run and manage the node agent",
 	}
-	cmd.AddCommand(newRunCmd(), newInstallCmd(), newUninstallCmd(), newTokenCmd(), newConfigCmd(), newWorkerCmd(systemEditEnv()), newClusterCmd(systemEditEnv()))
+	cmd.AddCommand(newRunCmd(), newInstallCmd(), newUninstallCmd(), newTokenCmd(), newConfigCmd(), newWorkerCmd(systemEditEnv()), newClusterCmd(systemEditEnv()), newStorageCmd(systemStorageEnv()))
 	return cmd
 }
 
@@ -97,6 +98,7 @@ func newRunCmd() *cobra.Command {
 		listen    string
 		logLevel  string
 		logFormat string
+		dataDir   string
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -120,27 +122,34 @@ func newRunCmd() *cobra.Command {
 				return exitcode.Wrap(exitcode.Usage, err)
 			}
 
-			log := newLogger(cmd.ErrOrStderr(), cfg.Log)
+			// STOR-01: --data-dir beats SERVERPULSE_DATA_DIR beats the file.
+			if dataDir == "" {
+				dataDir = os.Getenv("SERVERPULSE_DATA_DIR")
+			}
+			if dataDir != "" {
+				cfg.Storage.DataDir = dataDir
+				if err := cfg.Validate(); err != nil {
+					return exitcode.Wrap(exitcode.Usage, err)
+				}
+			}
+
+			// The store logs to the console only: its own warnings must
+			// not depend on the storage they are about.
+			console := consoleHandler(cmd.ErrOrStderr(), cfg.Log)
+			store := storage.Open(storage.FromConfig(cfg.Storage, cfg.NodeID, ""), slog.New(console).With("component", "storage"))
+			log := agentLogger(console, cfg.Log, store)
+
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return Run(ctx, cfg, log)
+			return Run(ctx, cfg, log, store)
 		},
 	}
 	cmd.Flags().StringVar(&cfgPath, "config", config.DefaultAgentPath, "agent config file")
 	cmd.Flags().StringVar(&listen, "listen", "", "override listen address (host:port or tailscale:port)")
 	cmd.Flags().StringVar(&logLevel, "log-level", "", "override log level (debug|info|warn|error)")
 	cmd.Flags().StringVar(&logFormat, "log-format", "", "override log format (json|text)")
+	cmd.Flags().StringVar(&dataDir, "data-dir", "", "override storage.data_dir (also: $SERVERPULSE_DATA_DIR)")
 	return cmd
-}
-
-func newLogger(w io.Writer, c config.Log) *slog.Logger {
-	var level slog.Level
-	_ = level.UnmarshalText([]byte(c.Level))
-	opts := &slog.HandlerOptions{Level: level}
-	if c.Format == "text" {
-		return slog.New(slog.NewTextHandler(w, opts))
-	}
-	return slog.New(slog.NewJSONHandler(w, opts))
 }
 
 func newTokenCmd() *cobra.Command {

@@ -40,6 +40,16 @@ collector:
 actions:
   # Containers that can never be stopped or restarted from the CLI.
   protected_containers: ["tailscale"]
+
+# Where the agent keeps audit records, optional log files and small state
+# files. To move it to a USB drive, run:
+#   sudo serverpulse agent storage init --path /mnt/hdd/serverpulse
+# which sets data_dir and require_mount for you.
+storage:
+  data_dir: /var/lib/serverpulse
+  # true = only write when the drive is really mounted (never to the eMMC).
+  require_mount: false
+  max_size: 512MB
 {{- if eq .Mode "master"}}
 
 # Workers this master collects from (used from milestone M2).

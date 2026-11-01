@@ -55,11 +55,16 @@ type Options struct {
 
 	Log *slog.Logger
 
+	// State persists the latest worker snapshots (storage category
+	// "state"); nil disables it.
+	State StateStore
+
 	// Test hooks; nil means the production default.
 	NewWatcher NewWatcherFunc
 	Now        func() time.Time
 	AuthRetry  time.Duration
 	Dial       DialFunc
+	SaveEvery  time.Duration
 }
 
 // Aggregator implements server.Cluster for a master.
@@ -78,6 +83,7 @@ type worker struct {
 
 	snap       *pulsev1.NodeSnapshot // as received; never mutated
 	receivedAt time.Time             // master clock, not the worker's (§7)
+	restored   bool                  // snap came from the state file, not the worker
 	connected  bool
 	lastErr    string // short reason while disconnected
 	reportedID string // node_id the worker claims, when it differs from cfg
@@ -106,10 +112,14 @@ func New(opts Options) *Aggregator {
 			return client.NewWatcher(t, interval, events)
 		}
 	}
+	if opts.SaveEvery <= 0 {
+		opts.SaveEvery = defaultSaveEvery
+	}
 	a := &Aggregator{opts: opts, log: opts.Log}
 	for _, w := range opts.Workers {
 		a.nodes = append(a.nodes, &worker{cfg: w, lastErr: "not reached yet"})
 	}
+	a.restore()
 	return a
 }
 
@@ -120,6 +130,9 @@ func (a *Aggregator) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, w := range a.nodes {
 		wg.Go(func() { a.runWorker(ctx, w) })
+	}
+	if a.opts.State != nil {
+		wg.Go(func() { a.saveLoop(ctx) })
 	}
 	wg.Wait()
 	a.closeRoutes()
@@ -174,6 +187,7 @@ func (a *Aggregator) handle(log *slog.Logger, w *worker, ev any) (authFailed boo
 			w.reportedID = reported
 			w.snap = snap
 			w.receivedAt = now
+			w.restored = false
 		})
 	case client.StateEvent:
 		switch ev.State {
@@ -295,6 +309,11 @@ func (a *Aggregator) workerSnapshot(w *worker, now time.Time) *pulsev1.NodeSnaps
 	s.NodeId = w.cfg.NodeID
 	s.DisplayName = w.displayName()
 	s.Status = a.status(now.Sub(w.receivedAt))
+	if w.restored {
+		// Saved before the master restarted. The STBs have no RTC, so the
+		// saved time cannot be trusted to compute an age after a reboot.
+		s.Status = pulsev1.NodeStatus_NODE_STATUS_OFFLINE
+	}
 	s.LastSeen = timestamppb.New(w.receivedAt)
 	s.Error = strings.Join(errs, "; ")
 	return s

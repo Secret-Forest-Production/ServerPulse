@@ -285,8 +285,8 @@ Semua command ada di **satu binary `serverpulse`** (cobra), sehingga `--help` da
 | Kategori | Isi | Pemilik | Default | Format |
 | --- | --- | --- | --- | --- |
 | `audit` | Catatan aksi container (AGT-10) | Agent | **on** | JSON Lines, dirotasi + gzip |
-| `logs` | Log aplikasi agent ke file (tambahan/alternatif journald) | Agent | off | JSON Lines / text, dirotasi + gzip |
-| `state` | Snapshot terakhir tiap worker (agar dashboard langsung terisi setelah master restart), instance ID | Agent | on | File kecil (< 1 MB), ditulis atomik (tmp + rename) |
+| `logs` | Log aplikasi agent ke file (tambahan/alternatif journald, `log.output: file\|both`) | Agent | off | JSON Lines (selalu JSON, apa pun `log.format`), dirotasi + gzip |
+| `state` | Snapshot terakhir tiap worker (agar dashboard langsung terisi setelah master restart; ditampilkan `OFFLINE` sampai worker menjawab) | Agent | on | File kecil (< 1 MB), ditulis atomik (tmp + rename), disimpan tiap 15 menit + saat shutdown |
 | `history` | Histori metrik ringan (lihat Future Work) | Agent | off | Segment file per jam | 
 | `cache` | Node directory untuk fallback (`nodes.json`) | CLI | on | JSON |
 
@@ -304,7 +304,7 @@ Yang **tidak** disimpan: isi log container (hanya di-stream), token plaintext, s
 ├── logs/
 │   └── agent.jsonl
 ├── state/
-│   └── workers.json
+│   └── workers.pb               # snapshot terakhir tiap worker (protobuf), disimpan tiap 15 menit
 └── history/                     # P2
 ```
 
