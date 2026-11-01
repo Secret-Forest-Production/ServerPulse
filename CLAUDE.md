@@ -53,6 +53,8 @@ go test ./internal/collector -run TestNetRates -v   # single test
 task build               # current platform → bin/ (task builds embed version/commit/date from git describe; plain `go build` reports "dev")
 task build:linux:arm64   # STB; always CGO_ENABLED=0
 task build:linux:amd64   # VPS
+task dev:agent           # local agent on 127.0.0.1:17443 (configs + token auto-created in .dev/, gitignored)
+task dev:tui             # TUI against it; also dev:status, dev:cli -- <args>, dev:reset
 ```
 
 `-race` needs cgo, which is unavailable on the Windows dev box; run race tests on Linux/CI. To check that the Linux targets still compile, run `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...`.

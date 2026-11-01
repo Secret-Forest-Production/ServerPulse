@@ -11,6 +11,9 @@ coverage.*
 *.local.yaml
 .env
 
+# Local dev configs from `task dev:setup` (contain a token)
+/.dev/
+
 # Task runner cache
 .task/
 

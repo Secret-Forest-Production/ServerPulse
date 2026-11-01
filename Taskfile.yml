@@ -10,6 +10,9 @@ vars:
   DATE: '{{now | date "2006-01-02T15:04:05Z07:00"}}'
   PKG: github.com/Secret-Forest-Production/serverpulse/internal/version
   LDFLAGS: -s -w -X {{.PKG}}.Version={{.VERSION}} -X {{.PKG}}.Commit={{.COMMIT}} -X {{.PKG}}.Date={{.DATE}}
+  # Local dev agent (dev:* tasks)
+  DEV_NODE: dev
+  DEV_ADDR: 127.0.0.1:17443
 
 tasks:
   tools:
@@ -56,3 +59,59 @@ tasks:
     env: { CGO_ENABLED: "0", GOOS: linux, GOARCH: amd64 }
     cmds:
       - go build -ldflags "{{.LDFLAGS}}" -o bin/serverpulse-linux-amd64 ./cmd/serverpulse
+
+  # --- Local dev: one agent on 127.0.0.1 plus the CLI pointing at it. ---
+  # Configs (with the token) live in .dev/ (gitignored). Run `task dev:agent`
+  # in one terminal and `task dev:tui` / `task dev:status` in another.
+
+  dev:setup:
+    desc: Create .dev/agent.yaml and .dev/cli.yaml (skipped if they exist)
+    status:
+      - test -f .dev/agent.yaml
+      - test -f .dev/cli.yaml
+    cmds:
+      - |
+        mkdir -p .dev
+        # The new token is printed on stderr; pick the spk_ word out of it.
+        out=$(go run ./cmd/serverpulse agent config init --node-id {{.DEV_NODE}} --listen {{.DEV_ADDR}} --output .dev/agent.yaml --force 2>&1)
+        tok=""
+        for w in $out; do
+          case "$w" in spk_*) tok=$w ;; esac
+        done
+        test -n "$tok" || { echo "agent config init failed: $out"; exit 1; }
+        # config init also tests the endpoint, which fails while the agent is
+        # down; the file is written anyway, so check for it instead.
+        go run ./cmd/serverpulse config init --config .dev/cli.yaml --endpoint {{.DEV_NODE}}={{.DEV_ADDR}} --token "$tok" --yes --force >/dev/null 2>&1 || true
+        test -f .dev/cli.yaml || { echo "cli config init failed"; exit 1; }
+        echo "Dev configs written to .dev/ (agent on {{.DEV_ADDR}})."
+
+  dev:agent:
+    desc: Run the agent locally on 127.0.0.1 (Ctrl+C to stop)
+    deps: [dev:setup]
+    cmds:
+      - go run ./cmd/serverpulse agent run --config .dev/agent.yaml
+
+  dev:tui:
+    desc: Open the TUI dashboard against the local dev agent
+    deps: [dev:setup]
+    interactive: true
+    cmds:
+      - go run ./cmd/serverpulse --config .dev/cli.yaml
+
+  dev:status:
+    desc: One-shot status against the local dev agent
+    deps: [dev:setup]
+    cmds:
+      - go run ./cmd/serverpulse status --config .dev/cli.yaml
+
+  dev:cli:
+    desc: "Any CLI command against the dev agent, e.g. task dev:cli -- config list"
+    deps: [dev:setup]
+    interactive: true
+    cmds:
+      - go run ./cmd/serverpulse {{.CLI_ARGS}} --config .dev/cli.yaml
+
+  dev:reset:
+    desc: Delete .dev/ (new token on the next dev:* task)
+    cmds:
+      - rm -rf .dev
