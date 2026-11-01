@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Milestones M1 and M2 are done (PRD §15); M3 (container actions, logs, storage) is next.
+Milestones M1 and M2 are done (PRD §15). M3 parts 1 (container actions) and 2 (container logs) are done; part 3 (storage) is next.
 
 - **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
 - **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|add|remove|list|validate|path`.
@@ -13,7 +13,10 @@ Milestones M1 and M2 are done (PRD §15); M3 (container actions, logs, storage) 
   - `ContainerAction` runs locally through `collector.Docker.Act`, or the master proxies it to a worker through `server.Router` (implemented by the aggregator).
   - Every action is audited via `slog` (`component=audit`) on both master and worker.
   - The TUI `s`/`x`/`r` keys ask y/N for stop/restart, routed by `cli.directory`.
-- **Not done:** `StreamContainerLogs` (M3 part 2) and the storage layer (M3 part 3).
+- **Done (M3 part 2):** container logs.
+  - `StreamContainerLogs` runs locally through `collector.Docker.StreamLogs` → `internal/logs`, or the master relays a worker's stream unchanged.
+  - The TUI opens the viewer with `l`/`Enter` (`internal/tui/logview.go`); lines go through `internal/termsafe` before they are stored.
+- **Not done:** the storage layer (M3 part 3). The `storage:` config is parsed and validated but nothing writes to `data_dir` yet.
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
 
@@ -123,7 +126,9 @@ Cross-cutting rules that span multiple packages:
   - Docker output is demuxed with `stdcopy` for non-TTY containers.
   - Lines are batched (≤ 100 lines or ≤ 100 ms) and truncated at 16 KiB.
   - Each stream has a bounded 1000-line buffer that drops the oldest lines and reports `dropped_lines`.
-  - Each agent allows at most 4 concurrent streams.
+  - Each agent allows at most 4 concurrent streams (`logs.max_streams`); a master's proxied streams count too.
+  - Only *live* lines are dropped. Backlog lines (tail/since, timestamped before the stream opened, or everything without follow) block the reader instead.
+  - The first response of every stream is an empty batch that carries `tty`, so the client knows the stream is open.
   - Text is made valid UTF-8 before marshalling.
   - The CLI strips all non-SGR ANSI escape sequences (terminal-injection guard).
   - Log contents are never written to the agent's own logs.

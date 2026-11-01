@@ -33,6 +33,8 @@ func (m *Model) render() string {
 	switch {
 	case m.help:
 		body = m.renderHelp(w, bodyH)
+	case m.logs != nil:
+		body = m.renderLogView(w, bodyH)
 	case len(m.nodes) == 0:
 		body = m.renderEmpty(w, bodyH)
 	case w >= fullWidth:
@@ -115,6 +117,9 @@ func (m *Model) renderHeader(w int) string {
 }
 
 func (m *Model) renderFooter(w int) string {
+	if m.logs != nil {
+		return m.logFooter(w)
+	}
 	if m.filtering {
 		return fit(fg(colCyan).Render("Filter: ")+m.filter+"█"+styleFaint.Render("   enter apply · esc clear"), w)
 	}
@@ -130,7 +135,7 @@ func (m *Model) renderFooter(w int) string {
 		banner := fg(colYellow).Bold(true).Render("MASTER DOWN — direct mode (" + strings.Join(eps, ", ") + ")")
 		return fit(banner+styleFaint.Render("  R reconnect · ? help · q quit"), w)
 	}
-	hints := "1-9/[ ] node · tab panel · ↑↓ move · / filter · o sort · R reconnect · ? help · q quit"
+	hints := "1-9/[ ] node · tab panel · ↑↓ move · / filter · o sort · l logs · R reconnect · ? help · q quit"
 	if w < mediumWidth {
 		hints = "[ ] node · tab panel · ? help · q quit"
 	}
@@ -457,19 +462,24 @@ var helpRows = [][2]string{
 	{"/", "filter containers by name or image (esc clears)"},
 	{"o", "change container sort"},
 	{"s x r", "start / stop / restart the selected container (stop & restart ask y/N)"},
+	{"l / enter", "open the selected container's logs"},
 	{"R", "reconnect all endpoints (and direct workers) now"},
 	{"?", "close this help"},
 	{"q / ctrl+c", "quit"},
 }
 
 func (m *Model) renderHelp(w, h int) string {
+	rows, title := helpRows, "Keys"
+	if m.logs != nil {
+		rows, title = logHelpRows, "Log view keys"
+	}
 	keyW := 0
-	for _, r := range helpRows {
+	for _, r := range rows {
 		keyW = max(keyW, len(r[0]))
 	}
 	lines := []string{""}
-	for _, r := range helpRows {
+	for _, r := range rows {
 		lines = append(lines, "  "+fg(colCyan).Render(fit(r[0], keyW))+"   "+r[1])
 	}
-	return box(styleTitle.Render("Keys"), lines, w, min(h, len(lines)+3), true)
+	return box(styleTitle.Render(title), lines, w, min(h, len(lines)+3), true)
 }

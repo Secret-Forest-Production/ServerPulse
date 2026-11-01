@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan **bagaimana file-file saling terhubung**, supaya kamu bisa membaca, mengubah, dan menambah fitur sendiri. Untuk *apa* yang harus dibangun (requirement), lihat [`prd.md`](../prd.md). Dokumen ini fokus ke *bagaimana* kodenya bekerja saat ini.
 
-> Status saat ini: **M1 dan M2 selesai**. Agent teruji di STB; CLI/TUI, agregasi master→worker, dan fallback CLI ke worker sudah jalan. **Belum ada:** aksi container & log stream (M3), storage layer.
+> Status saat ini: **M1 dan M2 selesai**, M3 bagian 1 (aksi container) dan bagian 2 (log container) selesai. Agent teruji di STB; CLI/TUI, agregasi master→worker, fallback CLI ke worker, aksi, dan log viewer sudah jalan. **Belum ada:** storage layer (M3 bagian 3).
 
 ---
 
@@ -17,12 +17,14 @@ serverpulse/
     ├── cli/        root command cobra (`serverpulse ...`): dashboard, status, config
     ├── cliconfig/  baca + validasi config CLI (~/.config/serverpulse/config.yaml)
     ├── client/     koneksi gRPC ke agent + Watcher (stream + reconnect otomatis)
-    ├── tui/        dashboard Bubble Tea v2 (model, view, format)
+    ├── tui/        dashboard Bubble Tea v2 (model, view, format, logview)
+    ├── termsafe/   buang escape sequence berbahaya dari teks log (hanya warna/SGR yang lolos)
     ├── agent/      command `serverpulse agent ...` + merangkai daemon + installer
     │   └── templates/   agent.yaml & unit systemd (ditanam ke binary via go:embed)
     ├── aggregator/ (master) menarik stream dari tiap worker & menggabungkannya
     ├── nodecache/  cache alamat worker di laptop (untuk fallback)
     ├── collector/  mengambil metrik OS (gopsutil) & daftar container (Docker)
+    ├── logs/       (agent) baca log Docker: demux, potong baris, batch, buffer
     ├── server/     implementasi service gRPC PulseService
     ├── auth/       token, scope, interceptor gRPC, rate limit
     ├── config/     baca + validasi agent.yaml
@@ -352,6 +354,34 @@ TUI tombol s / x / r  (tui/actions.go)
 
 Satu `request_id` acak dibuat oleh CLI untuk setiap aksi, dan muncul di audit log master **dan** worker. Dengan begitu satu aksi bisa dilacak dari ujung ke ujung (`journalctl -u serverpulse-agent | grep <request_id>`).
 
+## 8e. Log Container (M3 bagian 2)
+
+```text
+TUI tombol l / Enter  (tui/logview.go: openLogs)
+  └─ Options.Logs = cli.logsFunc(directory)        (cli/logs.go)
+       dial ke endpoint yang sama dengan aksi; koneksi ditutup saat ctx dibatalkan (Esc)
+  └─ gRPC StreamContainerLogs ─────────►  Server.StreamContainerLogs  (server/logs.go)
+                                           logs.enabled? slot logs.max_streams kosong? (proxy ikut dihitung)
+                                           node_id milik worker → proxyLogs: teruskan batch apa adanya
+                                           node_id == node ini  → collector.Docker.StreamLogs
+                                           catat metadata saja (token, container, durasi, jumlah baris)
+  collector.Docker.StreamLogs  (collector/logs.go)
+       Resolve(ref) → logs.Stream(MobyDockerSource, id)
+  logs.Stream  (logs/logs.go)
+       inspect (TTY?) → ContainerLogs(Timestamps, Tail, Follow, Since)
+       goroutine pembaca: stdcopy demux → lineWriter (potong 16 KiB, UTF-8 valid) → buffer (1000 baris)
+       pump: kirim batch ≤ 100 baris / ≤ 100 ms
+```
+
+Hal yang perlu diingat:
+
+- Batch **pertama selalu kosong**. Gunanya memberi tahu klien bahwa stream sudah terbuka dan apakah container memakai TTY (`tty = true`, stdout/stderr tidak terpisah).
+- Buffer per stream dibatasi 1000 baris. Baris **lama** (tail/since, yang ditulis sebelum stream dibuka) tidak pernah dibuang: pembaca menunggu klien. Hanya baris **live** yang dibuang kalau klien lambat, dan jumlahnya dikirim di `dropped_lines`. TUI menampilkannya sebagai `··· N lines dropped ···`.
+- Isi log **tidak pernah** masuk ke log agent. Test `TestStreamContainerLogsLocal` memastikan hal ini.
+- Di TUI, setiap baris melewati `termsafe.Sanitize` sebelum disimpan. Hanya SGR (warna) yang lolos, dan di akhir setiap baris yang dirender ditambahkan reset supaya warna tidak bocor ke border.
+- Setiap stream punya `gen` (generasi). Pesan dari stream lama yang masih datang setelah Esc atau buka ulang (`f` setelah stream selesai) diabaikan. Saat dibuka ulang, request memakai `Since` = timestamp baris terakhir + 1 ns supaya tidak ada baris dobel.
+- Scroll dihitung sebagai `offset` dari bawah. Saat follow dijeda, baris baru menambah `offset`, jadi tampilan tidak bergeser.
+
 ## 9. Proto & Kode Generate
 
 ```text
@@ -412,9 +442,8 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 
 | Fitur | Mulai dari |
 | --- | --- |
-| `StreamContainerLogs` | Paket baru `internal/logs` (demux `stdcopy`, batching, buffer). Lihat PRD §6.4. |
-| Master agregasi (M2) | Paket baru `internal/aggregator` yang mengimplementasikan `server.Cluster`, lalu ganti `LocalCluster` di `run.go` saat `cfg.Mode == "master"`. |
-| Aksi container di TUI (M3) | Ganti toast di `handleKey` (`s`/`x`/`r`) dengan konfirmasi `y/n` lalu panggil `ContainerAction`. |
+| Storage layer (M3 bagian 3) | Paket baru `internal/storage`. Config `storage:` sudah dibaca & divalidasi di `config/agent.go`; lihat PRD §4.E. |
+| `serverpulse logs <node>/<container>` (M4) | Command baru di `internal/cli` yang memakai routing + fallback dari `status`, lalu `StreamContainerLogs` dan `termsafe.Sanitize` untuk setiap baris. |
 
 ---
 
@@ -432,6 +461,8 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 | Config | String YAML → `ParseAgent` | `config/agent_test.go` |
 | Watcher (reconnect, auth gagal) | Server sungguhan + `bufconn`, backoff dipercepat | `client/client_test.go` |
 | TUI | Kirim event & tombol ke `Model`, lalu cek hasil `render()` (tanpa terminal) | `tui/model_test.go` |
+| Log stream (agent) | `fakeSource` mengembalikan byte stream Docker buatan (frame `stdcopy` dibuat manual); klien lambat disimulasikan dengan `send` yang diblokir | `logs/logs_test.go` |
+| Log viewer TUI | `fakeStream` berisi antrean batch; `pump()` menjalankan `tea.Cmd` berulang seperti runtime Bubble Tea | `tui/logview_test.go` |
 
 ```bash
 task test                                            # semua test

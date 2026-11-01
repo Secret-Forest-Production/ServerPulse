@@ -167,7 +167,7 @@ Semua perangkat (3 STB, VPS, laptop) sudah tergabung di tailnet yang sama.
 | `/` | Filter container; `Esc` batal |
 | `o` | Ganti kolom sort |
 | `s` / `x` / `r` | Start / Stop / Restart container terpilih |
-| `l` | Buka log container terpilih |
+| `l` / `Enter` | Buka log container terpilih |
 | `R` | Paksa reconnect semua endpoint |
 | `?` | Help |
 | `q` / `Ctrl+C` | Keluar |
@@ -179,7 +179,7 @@ Semua perangkat (3 STB, VPS, laptop) sudah tergabung di tailnet yang sama.
 | `f` | Toggle follow (auto-scroll) |
 | `↑` `↓` `PgUp` `PgDn` / `j` `k` | Scroll (otomatis pause follow) |
 | `g` / `G` | Ke awal / ke akhir (+ lanjut follow) |
-| `/` lalu `n` / `N` | Cari, hasil berikutnya / sebelumnya |
+| `/` lalu `n` / `N` | Cari (tidak peka huruf besar/kecil); hasil lebih lama / lebih baru |
 | `w` | Toggle word wrap |
 | `t` | Toggle timestamp |
 | `e` | Tampilkan stderr saja / semua |
@@ -443,7 +443,8 @@ CLI ◀──────── batch (≤100 baris / ≤100 ms) ◀────
 * **Pembacaan:** Docker `ContainerLogs` dengan `Timestamps: true`, `Tail`, `Follow`, `Since`. Container non-TTY di-demux via `stdcopy` agar stdout/stderr terpisah; container TTY ditandai `tty = true`.
 * **Batching:** kirim batch saat terkumpul 100 baris atau 100 ms, mana yang lebih dulu.
 * **Batas ukuran:** baris > 16 KiB dipotong (`truncated = true`).
-* **Backpressure:** buffer server dibatasi 1000 baris per stream. Jika klien lambat, baris tertua dibuang dan jumlahnya dilaporkan di `dropped_lines`; CLI menampilkan penanda `··· N lines dropped ···`.
+* **Backpressure:** buffer server dibatasi 1000 baris per stream. Jika klien lambat, baris tertua dibuang dan jumlahnya dilaporkan di `dropped_lines`; CLI menampilkan penanda `··· N lines dropped ···`. Yang boleh dibuang hanya baris *live*. Baris lama yang diminta (tail/`since`, atau semua baris bila tanpa follow) tidak pernah dibuang; pembaca Docker menunggu klien.
+* **Pembuka:** respons pertama setiap stream adalah batch kosong yang membawa `tty`, sebagai tanda stream sudah terbuka.
 * **Konkurensi:** maks 4 log stream aktif per agent (konfigurasi `logs.max_streams`), sisanya `RESOURCE_EXHAUSTED`.
 * **Proxy:** Master tidak menyimpan log, hanya meneruskan; pembatalan oleh CLI (`Esc`) membatalkan context sampai ke worker dan Docker.
 * **Akhir stream:** saat container berhenti, Docker menutup stream → server menutup dengan `OK`. CLI menampilkan `— container stopped, stream ended —`; menekan `f` membuka stream baru.

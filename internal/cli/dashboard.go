@@ -140,6 +140,9 @@ func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error 
 		Events:         events,
 		Act:            actFunc(dir),
 		ConfirmActions: cfg.UI.ConfirmActions,
+		Logs:           logsFunc(dir),
+		LogBufferLines: cfg.UI.LogBufferLines,
+		LogTail:        uint32(max(cfg.UI.LogDefaultTail, 0)),
 		Reconnect: func() {
 			for _, w := range watchers {
 				w.Reconnect()

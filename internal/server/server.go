@@ -42,8 +42,18 @@ type Options struct {
 	Router Router
 	// StopTimeout is how long stop/restart wait before SIGKILL.
 	StopTimeout time.Duration
-	// Audit receives one record per container action (AGT-10).
+	// Audit receives one record per container action (AGT-10) and one
+	// metadata-only record per log stream.
 	Audit *slog.Logger
+
+	// Logs streams local container logs; nil when Docker is off.
+	Logs LogStreamer
+	// MaxLogStreams caps concurrent log streams, proxied ones included
+	// (logs.max_streams).
+	MaxLogStreams int
+	// DefaultTail is used when a request asks for 0 lines; MaxTail clamps.
+	DefaultTail uint32
+	MaxTail     uint32
 }
 
 const (
@@ -54,8 +64,9 @@ const (
 type Server struct {
 	pulsev1.UnimplementedPulseServiceServer
 
-	opts    Options
-	cluster Cluster
+	opts     Options
+	cluster  Cluster
+	logSlots chan struct{} // one token per active log stream
 }
 
 func New(opts Options, cluster Cluster) *Server {
@@ -68,7 +79,16 @@ func New(opts Options, cluster Cluster) *Server {
 	if opts.Audit == nil {
 		opts.Audit = slog.Default()
 	}
-	return &Server{opts: opts, cluster: cluster}
+	if opts.MaxLogStreams <= 0 {
+		opts.MaxLogStreams = 4
+	}
+	if opts.MaxTail == 0 {
+		opts.MaxTail = 5000
+	}
+	if opts.DefaultTail == 0 {
+		opts.DefaultTail = min(200, opts.MaxTail)
+	}
+	return &Server{opts: opts, cluster: cluster, logSlots: make(chan struct{}, opts.MaxLogStreams)}
 }
 
 func (s *Server) GetAgentInfo(ctx context.Context, _ *pulsev1.GetAgentInfoRequest) (*pulsev1.GetAgentInfoResponse, error) {

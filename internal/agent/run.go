@@ -88,8 +88,9 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 	// A nil *collector.Docker stored in the interface would not compare
 	// equal to nil, so only set Actor when Docker is actually enabled.
 	var actor server.Actor
+	var logStreamer server.LogStreamer
 	if d := col.Docker(); d != nil {
-		actor = d
+		actor, logStreamer = d, d
 	}
 
 	svc := server.New(server.Options{
@@ -102,6 +103,10 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger) error {
 		Router:         router,
 		StopTimeout:    cfg.Actions.StopTimeout.D(),
 		Audit:          log.With("component", "audit"),
+		Logs:           logStreamer,
+		MaxLogStreams:  cfg.Logs.MaxStreams,
+		DefaultTail:    cfg.Logs.DefaultTail,
+		MaxTail:        cfg.Logs.MaxTail,
 	}, cluster)
 	gs, hs := server.NewGRPCServer(svc, guard, log)
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)

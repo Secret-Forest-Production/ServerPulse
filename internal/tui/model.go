@@ -29,6 +29,12 @@ type Options struct {
 	Act ActFunc
 	// ConfirmActions asks y/N before stop and restart (ui.confirm_actions).
 	ConfirmActions bool
+	// Logs opens container log streams; nil hides the log viewer.
+	Logs LogsFunc
+	// LogBufferLines is the viewer's ring buffer size (ui.log_buffer_lines).
+	LogBufferLines int
+	// LogTail is how many lines the viewer asks for (ui.log_default_tail).
+	LogTail uint32
 }
 
 type panel int
@@ -79,6 +85,9 @@ type Model struct {
 
 	confirm *ActionRequest // waiting for y/N
 	pending *ActionRequest // running
+
+	logs   *logView // non-nil while the log viewer is open
+	logGen int      // generation of the newest log stream
 
 	width, height int
 	now           time.Time
@@ -140,6 +149,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.handleKey(msg)
 	case actionDoneMsg:
 		m.finishAction(msg)
+	case logOpenedMsg:
+		return m, m.handleLogOpened(msg)
+	case logBatchMsg:
+		return m, m.handleLogBatch(msg)
 	}
 	return m, nil
 }
@@ -204,6 +217,10 @@ func (m *Model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 
+	if m.logs != nil {
+		return m.handleLogKey(k)
+	}
+
 	switch key {
 	case "q", "ctrl+c":
 		return tea.Quit
@@ -247,6 +264,8 @@ func (m *Model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 		return m.requestAction(pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_STOP)
 	case "r":
 		return m.requestAction(pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_RESTART)
+	case "l", "enter":
+		return m.openLogs()
 	default:
 		if n, err := strconv.Atoi(key); err == nil && n >= 1 && n <= 9 {
 			if order := m.nodeOrder(); n <= len(order) {
