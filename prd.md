@@ -632,7 +632,7 @@ ui:
 | **NFR-09** | Isolasi | Satu worker hang tidak menunda update node lain > 1 interval. |
 | **NFR-10** | Platform | Agent: `linux/arm64` (STB), `linux/amd64` (VPS), `CGO_ENABLED=0`. CLI: Linux, macOS, Windows (Windows Terminal). |
 | **NFR-11** | TUI performance | Render ≤ 16 ms per frame di terminal 200×60; log view tetap responsif pada 2000 baris/s (render di-throttle ke ~30 FPS). |
-| **NFR-12** | Kompatibilitas versi | CLI memanggil `GetAgentInfo` saat connect; peringatan bila `api_version` berbeda. |
+| **NFR-12** | Kompatibilitas versi | CLI memanggil `GetAgentInfo` saat connect; peringatan bila `api_version` berbeda. Versi aplikasi memakai SemVer (tag `vX.Y.Z`; MINOR untuk fitur/RPC/key config baru, PATCH untuk perbaikan). Agent yang lebih tua dari CLI (`HostInfo.agent_version`) ditandai `⚠ outdated` di TUI dan di `serverpulse version`. Urutan upgrade: worker → master → CLI. |
 | **NFR-13** | Write volume | Dengan config default (audit + state saja), agent menulis ≤ 5 MB/hari ke storage; dengan `logs` aktif level `info` ≤ 50 MB/hari. |
 | **NFR-14** | Storage resilience | Mencabut/memasang ulang drive data tidak membuat agent crash, dan tidak ada satu byte pun tertulis ke eMMC selama drive terlepas (`require_mount: true`). |
 

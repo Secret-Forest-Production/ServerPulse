@@ -14,6 +14,7 @@ import (
 	"github.com/Secret-Forest-Production/serverpulse/internal/exitcode"
 	"github.com/Secret-Forest-Production/serverpulse/internal/nodecache"
 	"github.com/Secret-Forest-Production/serverpulse/internal/tui"
+	"github.com/Secret-Forest-Production/serverpulse/internal/version"
 )
 
 // loadConfig loads the CLI config and prints its warnings to stderr.
@@ -143,6 +144,8 @@ func runDashboard(cmd *cobra.Command, configPath string, noFallback bool) error 
 		Logs:           logsFunc(dir),
 		LogBufferLines: cfg.UI.LogBufferLines,
 		LogTail:        uint32(max(cfg.UI.LogDefaultTail, 0)),
+		CLIVersion:     version.Version,
+		APIVersion:     version.APIVersion,
 		Reconnect: func() {
 			for _, w := range watchers {
 				w.Reconnect()

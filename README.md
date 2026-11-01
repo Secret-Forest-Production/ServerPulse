@@ -29,7 +29,7 @@ ServerPulse  ● home connected  ● vps connected                              
 4. [Instalasi Cepat](#instalasi-cepat)
 5. [Memakai Dashboard](#memakai-dashboard)
 6. [Contekan Perintah](#contekan-perintah)
-7. [Update ke Versi Baru](#update-ke-versi-baru)
+7. [Rilis & Upgrade](#rilis--upgrade)
 8. [Lokasi File](#lokasi-file)
 9. [Troubleshooting](#troubleshooting)
 10. [Keamanan](#keamanan)
@@ -214,9 +214,21 @@ Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS
 | `/` | Filter container berdasarkan nama atau image (`Esc` untuk hapus filter) |
 | `o` | Ganti urutan: nama → state (bermasalah di atas) → image |
 | `s` / `x` / `r` | **Start** / **stop** / **restart** container terpilih (stop & restart minta konfirmasi `y`) |
+| `l` / `Enter` | Buka **log** container terpilih (lihat tabel di bawah) |
 | `R` | Sambungkan ulang semua koneksi sekarang |
 | `?` | Bantuan |
 | `q` | Keluar |
+
+Di dalam log viewer:
+
+| Tombol | Fungsi |
+| --- | --- |
+| `f` | Follow on/off. Setelah stream selesai, `f` membuka stream baru |
+| `↑` `↓` / `j` `k`, `PgUp` `PgDn` | Scroll (follow dijeda; kembali ke bawah = follow lagi) |
+| `g` / `G` | Baris terlama / baris terbaru + follow |
+| `/` lalu `n` / `N` | Cari; hasil lebih lama / lebih baru |
+| `w` / `t` / `e` / `c` | Wrap / timestamp / stderr saja / bersihkan layar |
+| `Esc` / `q` | Kembali ke dashboard |
 
 ### Arti tanda
 
@@ -226,6 +238,8 @@ Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS
 | ◐ kuning | Stale: tidak ada data baru lebih dari ~6 detik |
 | ○ merah | Offline: tidak ada data lebih dari 30 detik, atau koneksi putus |
 | `direct` di samping node | Data diambil langsung dari node itu karena master sedang mati |
+| ⚠ di samping node, `⚠ outdated` di judul | Agent di node itu lebih tua dari CLI-mu. Fitur baru (mis. log) bisa gagal di sana; update node tersebut |
+| `⚠ api v2≠v1` di baris atas | Endpoint memakai versi API berbeda dari CLI. Samakan versinya |
 | Bar hijau / kuning / merah | Pemakaian < 70 % / 70–89 % / ≥ 90 % |
 | Suhu hijau / kuning / merah | < 60 °C / 60–74 °C / ≥ 75 °C |
 
@@ -253,7 +267,7 @@ Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS
 | `serverpulse config list` | Lihat daftar endpoint |
 | `serverpulse config validate` | Cek apakah config valid |
 | `serverpulse config path` | Lihat file config mana yang dipakai |
-| `serverpulse version` | Versi program |
+| `serverpulse version` | Versi CLI dan versi agent di setiap node (`--local` = versi CLI saja) |
 
 ### Di server: agent
 
@@ -285,25 +299,70 @@ Sebaiknya lakukan ini di **minimal 2 node selain STB 1** (misalnya STB 2 dan VPS
 
 ---
 
-## Update ke Versi Baru
+## Rilis & Upgrade
 
-Update **memakai perintah yang sama dengan instalasi**. Installer otomatis tahu bahwa node sudah terpasang dan **tidak menimpa config-mu**.
+### Nomor versi
+
+ServerPulse memakai [SemVer](https://semver.org/lang/id/), dengan tag git `vMAYOR.MINOR.PATCH`:
+
+| Naik | Kapan | Contoh |
+| --- | --- | --- |
+| MINOR | Ada fitur baru, RPC baru, atau key config baru | `v0.2.0` → `v0.3.0` |
+| PATCH | Hanya perbaikan bug | `v0.3.0` → `v0.3.1` |
+| MAYOR | `v1.0.0` saat M4 selesai; setelah itu hanya untuk perubahan yang tidak kompatibel | |
+
+Versi tertanam otomatis saat build lewat `task build*` (dari `git describe`):
+
+| Versi | Artinya |
+| --- | --- |
+| `v0.2.0` | Tepat di tag `v0.2.0` |
+| `v0.2.0-3-gabc1234` | 3 commit setelah `v0.2.0` (commit `abc1234`) |
+| `…-dirty` | Ada perubahan yang belum di-commit |
+| `dev` | Build lewat `go run` / `go build` biasa. Tidak pernah dianggap "outdated" |
+
+Versi API (`api v1`) terpisah dari versi aplikasi. Proto hanya boleh *bertambah* di dalam `v1`, jadi agent lama dan CLI baru tetap bisa bicara; hanya fitur yang belum dikenal agent lama yang gagal, dengan pesan *"the agent is too old for this feature"*.
+
+### Membuat rilis
+
+```powershell
+# Laptop: setelah semua perubahan di-commit
+git tag v0.2.0
+task build:linux:arm64        # STB
+task build:linux:amd64        # VPS
+task build                    # laptop
+```
+
+### Upgrade node
+
+Urutannya: **worker dulu, lalu master, lalu VPS dan CLI.** Master baru akan meneruskan fitur baru ke worker; kalau worker masih lama, fitur itu gagal di sana.
+
+Upgrade **memakai perintah yang sama dengan instalasi**. Installer otomatis tahu bahwa node sudah terpasang dan **tidak menimpa config-mu**.
 
 ```powershell
 # Laptop
-git pull
-task build:linux:arm64
-scp bin\serverpulse-linux-arm64 user@stb-1:serverpulse
+scp bin\serverpulse-linux-arm64 user@stb-3:serverpulse
 ```
 
 ```bash
 # Server
 chmod +x serverpulse
 sudo ./serverpulse agent install --yes
-serverpulse version          # pastikan versinya sudah baru
 ```
 
-Ulangi untuk setiap node. Untuk laptop, cukup `task build`.
+Ulangi untuk setiap node. Setelah selesai, cek dari laptop:
+
+```text
+$ serverpulse version
+serverpulse v0.2.0 (commit abc1234, built 2026-11-01T20:00:00+07:00, go1.26.0, windows/amd64, api v1)
+
+NODE   AGENT   VIA
+stb-1  v0.2.0  home
+stb-2  v0.2.0  home
+stb-3  v0.1.0  home  ⚠ older than this CLI
+vps    v0.2.0  vps
+```
+
+Node yang ditandai `⚠` belum di-upgrade. Tanda yang sama muncul di dashboard.
 
 ---
 
@@ -422,7 +481,8 @@ Worker belum mengizinkan master. Di master jalankan `sudo serverpulse agent clus
 task test          # jalankan semua test
 task proto         # generate ulang kode dari proto
 task build         # build untuk laptop (versi diambil otomatis dari git)
-go run ./cmd/serverpulse agent run --config dev-agent.yaml   # coba agent di laptop
+task dev:agent     # coba agent di laptop (127.0.0.1:17443, config dibuat otomatis di .dev/)
+task dev:tui       # dashboard ke agent itu (terminal lain)
 ```
 
 ---
@@ -433,5 +493,5 @@ go run ./cmd/serverpulse agent run --config dev-agent.yaml   # coba agent di lap
 | --- | --- | --- |
 | **M1** | Agent, dashboard, instalasi satu perintah | ✅ Selesai |
 | **M2** | Master mengumpulkan data worker, fallback otomatis saat master mati | ✅ Selesai |
-| **M3** | Start / stop / restart container ✅, log viewer real-time, pengaturan lokasi penyimpanan data | 🚧 Sedang dikerjakan |
+| **M3** | Start / stop / restart container ✅, log viewer real-time ✅, pengaturan lokasi penyimpanan data | 🚧 Sedang dikerjakan |
 | **M4** | Grafik riwayat singkat (sparkline), perintah `logs` / `ps` / `doctor`, rilis otomatis | 📋 Rencana |

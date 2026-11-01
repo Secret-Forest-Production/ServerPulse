@@ -105,7 +105,11 @@ func (m *Model) renderHeader(w int) string {
 				col = colRed
 			}
 		}
-		parts = append(parts, fg(col).Render("● ")+name+" "+styleFaint.Render(label))
+		part := fg(col).Render("● ") + name + " " + styleFaint.Render(label)
+		if api := m.apiMismatch(name); api != "" {
+			part += fg(colYellow).Bold(true).Render(" ⚠ api " + api + "≠" + m.opts.APIVersion)
+		}
+		parts = append(parts, part)
 	}
 	left := strings.Join(parts, "  ")
 	clock := styleFaint.Render(m.now.Format("15:04:05"))
@@ -186,6 +190,9 @@ func (m *Model) nodeTabs(w int) string {
 		if isDirect(e) {
 			label += " ⇢" // short form of the sidebar's "direct" tag
 		}
+		if m.outdated(e.snap) {
+			label += " ⚠"
+		}
 		s := statusGlyph(m.status(e)) + " " + label
 		if id == m.selected {
 			s = styleSel.Render(" " + statusGlyph(m.status(e)) + " " + label + " ")
@@ -207,6 +214,9 @@ func (m *Model) nodeListLines(w int) []string {
 		}
 		if isDirect(e) {
 			name += styleFaint.Render(" direct")
+		}
+		if m.outdated(e.snap) {
+			name += fg(colYellow).Render(" ⚠")
 		}
 		lines = append(lines, marker+statusGlyph(m.status(e))+" "+name)
 
@@ -236,6 +246,13 @@ func (m *Model) resourceTitle(e *nodeEntry) string {
 	parts := []string{styleTitle.Render(displayName(n))}
 	if h := n.GetHost(); h != nil {
 		parts = append(parts, strings.TrimSpace(h.GetOs()+" "+h.GetArch()))
+	}
+	if v := n.GetHost().GetAgentVersion(); v != "" {
+		if m.outdated(n) {
+			parts = append(parts, fg(colYellow).Render(v+" ⚠ outdated"))
+		} else {
+			parts = append(parts, styleFaint.Render(v))
+		}
 	}
 	if up := n.GetSystem().GetUptimeSeconds(); up > 0 {
 		parts = append(parts, "up "+humanDuration(secs(up)))

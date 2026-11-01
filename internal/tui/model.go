@@ -15,6 +15,7 @@ import (
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
 	"github.com/Secret-Forest-Production/serverpulse/internal/client"
+	"github.com/Secret-Forest-Production/serverpulse/internal/version"
 )
 
 type Options struct {
@@ -35,6 +36,11 @@ type Options struct {
 	LogBufferLines int
 	// LogTail is how many lines the viewer asks for (ui.log_default_tail).
 	LogTail uint32
+	// CLIVersion and APIVersion describe this binary; agents older than
+	// CLIVersion are flagged, and an endpoint speaking another API version
+	// gets a warning (NFR-12). Empty disables the check.
+	CLIVersion string
+	APIVersion string
 }
 
 type panel int
@@ -342,6 +348,22 @@ func (m *Model) nodeOrder() []string {
 func isDirect(n *nodeEntry) bool {
 	_, _, ok := client.ParseDirectName(n.endpoint)
 	return ok
+}
+
+// outdated reports whether a node's agent is older than this CLI, which
+// usually means it lacks newer RPCs (e.g. logs on an old worker).
+func (m *Model) outdated(n *pulsev1.NodeSnapshot) bool {
+	return m.opts.CLIVersion != "" && version.Older(n.GetHost().GetAgentVersion(), m.opts.CLIVersion)
+}
+
+// apiMismatch returns the API version an endpoint speaks when it differs
+// from this CLI's (NFR-12), or "".
+func (m *Model) apiMismatch(endpoint string) string {
+	info := m.states[endpoint].Info
+	if m.opts.APIVersion == "" || info == nil || info.GetApiVersion() == "" || info.GetApiVersion() == m.opts.APIVersion {
+		return ""
+	}
+	return info.GetApiVersion()
 }
 
 // directEndpoints lists endpoints in direct mode, in config order.

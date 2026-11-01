@@ -3,8 +3,6 @@
 package cli
 
 import (
-	"fmt"
-
 	"github.com/spf13/cobra"
 
 	"github.com/Secret-Forest-Production/serverpulse/internal/agent"
@@ -39,24 +37,9 @@ func NewRoot() *cobra.Command {
 	cfgCmd := newConfigCmd(&configPath)
 	cfgCmd.PersistentFlags().StringVar(&configPath, "config", "", "CLI config file")
 
-	root.AddCommand(newVersionCmd(), status, cfgCmd, agent.NewCommand())
-	return root
-}
+	ver := newVersionCmd(&configPath)
+	ver.Flags().StringVar(&configPath, "config", "", "CLI config file")
 
-func newVersionCmd() *cobra.Command {
-	var local bool
-	cmd := &cobra.Command{
-		Use:   "version",
-		Short: "Print version information",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), version.String())
-			// Remote agent versions are added later; --local is accepted
-			// now so scripts keep working.
-			_ = local
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&local, "local", false, "only print the local binary version")
-	return cmd
+	root.AddCommand(ver, status, cfgCmd, agent.NewCommand())
+	return root
 }

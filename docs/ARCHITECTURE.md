@@ -382,6 +382,24 @@ Hal yang perlu diingat:
 - Setiap stream punya `gen` (generasi). Pesan dari stream lama yang masih datang setelah Esc atau buka ulang (`f` setelah stream selesai) diabaikan. Saat dibuka ulang, request memakai `Since` = timestamp baris terakhir + 1 ns supaya tidak ada baris dobel.
 - Scroll dihitung sebagai `offset` dari bawah. Saat follow dijeda, baris baru menambah `offset`, jadi tampilan tidak bergeser.
 
+## 8f. Versi (`internal/version`)
+
+```text
+task build*  ──-ldflags -X──►  version.Version = "v0.2.0-3-gabc1234"   (dari git describe)
+                               version.APIVersion = "v1"                (konstanta)
+
+agent:  collector → HostInfo.agent_version  (ikut di setiap NodeSnapshot, juga worker lewat master)
+        GetAgentInfo → api_version
+
+CLI:    version.Compare(agent, cli)  → TUI: "⚠ outdated" (tui/view.go), ⚠ di daftar node
+                                     → `serverpulse version` (cli/version.go)
+        api_version ≠ version.APIVersion → TUI header "⚠ api v2≠v1", warning di stderr
+```
+
+- `Compare` menghitung jumlah commit setelah tag (`-3-g…`), jadi agent yang dibuild dari commit lebih lama tetap ketahuan. `-dirty` diabaikan.
+- `dev`, hash tanpa tag, dan string aneh **tidak bisa dibandingkan**, sehingga tidak pernah memunculkan peringatan (aman saat `go run`).
+- `serverpulse version` memakai `collectStatus` yang sama dengan `status` (termasuk fallback ke worker), dengan getter yang memanggil `GetAgentInfo` lalu `GetCluster`.
+
 ## 9. Proto & Kode Generate
 
 ```text

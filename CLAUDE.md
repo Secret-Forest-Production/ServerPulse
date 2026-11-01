@@ -16,6 +16,7 @@ Milestones M1 and M2 are done (PRD §15). M3 parts 1 (container actions) and 2 (
 - **Done (M3 part 2):** container logs.
   - `StreamContainerLogs` runs locally through `collector.Docker.StreamLogs` → `internal/logs`, or the master relays a worker's stream unchanged.
   - The TUI opens the viewer with `l`/`Enter` (`internal/tui/logview.go`); lines go through `internal/termsafe` before they are stored.
+- **Done (versioning):** `version.Compare`/`Older` parse `git describe` versions; the TUI flags agents older than the CLI (`⚠ outdated`) and API mismatches, and `serverpulse version` lists every node's agent version via `collectStatus`.
 - **Not done:** the storage layer (M3 part 3). The `storage:` config is parsed and validated but nothing writes to `data_dir` yet.
 
 Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
@@ -138,3 +139,4 @@ Cross-cutting rules that span multiple packages:
   - The systemd unit uses `ProtectSystem=strict`, so an external `data_dir` needs a `ReadWritePaths=` drop-in. The unit deliberately does **not** use `RequiresMountsFor=`.
 - **Proto evolution:** changes are additive only within `v1`. Use `optional` for fields that may be absent (e.g. temperature, per-container stats).
 - **CLI exit codes** are part of the contract (0–7, PRD §4.D).
+- **Versioning:** SemVer git tags (`vX.Y.Z`); MINOR for new features/RPCs/config keys, PATCH for fixes. `task build*` embeds `git describe`; `dev` builds are never compared. Upgrade order is workers → master → CLI (README "Rilis & Upgrade").

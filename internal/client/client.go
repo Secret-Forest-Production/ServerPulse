@@ -93,6 +93,10 @@ func Describe(err error) string {
 		return "unreachable: " + st.Message()
 	case codes.DeadlineExceeded:
 		return "timed out"
+	case codes.Unimplemented:
+		// An older agent (on the node itself, or a worker behind the
+		// master) that predates this RPC.
+		return "the agent is too old for this feature; upgrade serverpulse on that node (" + st.Message() + ")"
 	default:
 		return st.Message()
 	}
