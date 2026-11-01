@@ -1,13 +1,13 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this de Opus 5.5 <noreply@anthropic.com>repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project status
 
 Milestones M1, M2 and M3 are done (PRD §15); M4 (polish & packaging) is next.
 
-- **Done:** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server for a worker/local node, and `serverpulse agent run|install|uninstall|token|config init|config validate` plus `version`. Tested on a real STB (Armbian arm64).
-- **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, and `config init|add|remove|list|validate|path`.
+- **Done (M1):** proto/codegen, collector, agent config, auth (tokens, scopes, peer check, rate limit), the gRPC server, and `serverpulse agent run|install|uninstall|token|config init|config validate`. Tested on a real STB (Armbian arm64).
+- **Done (CLI):** the TUI dashboard (`serverpulse`), `status`, `version`, and `config init|add|remove|list|validate|path`.
 - **Done (M2):** master aggregation (`internal/aggregator`), CLI fallback to workers (`client.Fallback` + `internal/nodecache`), and `agent worker add|remove|list` / `agent cluster join|show-hash`.
 - **Done (M3 part 1):** container actions.
   - `ContainerAction` runs locally through `collector.Docker.Act`, or the master proxies it to a worker through `server.Router` (implemented by the aggregator).
@@ -16,14 +16,15 @@ Milestones M1, M2 and M3 are done (PRD §15); M4 (polish & packaging) is next.
 - **Done (M3 part 2):** container logs.
   - `StreamContainerLogs` runs locally through `collector.Docker.StreamLogs` → `internal/logs`, or the master relays a worker's stream unchanged.
   - The TUI opens the viewer with `l`/`Enter` (`internal/tui/logview.go`); lines go through `internal/termsafe` before they are stored.
-- **Done (versioning):** `version.Compare`/`Older` parse `git describe` versions; the TUI flags agents older than the CLI (`⚠ outdated`) and API mismatches, and `serverpulse version` lists every node's agent version via `collectStatus`.
 - **Done (M3 part 3):** storage (`internal/storage`).
   - Audit goes to journald and `audit/audit.jsonl`; `log.output: file|both` writes the agent log to `logs/agent.jsonl`; the master saves worker snapshots to `state/workers.pb`.
   - `agent storage init --path` (marker, chown, systemd drop-in, config edit, restart) and `agent storage status` (exit 7 when unavailable).
   - The snapshot carries `NodeSnapshot.storage`; the TUI shows a `STORE` row and a red ⚠ in the sidebar.
-- **Not done (P1/P2):** `agent storage migrate|prune`, the `history` category, `serverpulse storage`.
+- **Done (versioning):** `version.Compare`/`Older` parse `git describe` versions; the TUI flags agents older than the CLI (`⚠ outdated`) and API mismatches, and `serverpulse version` lists every node's agent version via `collectStatus`. Releases so far: `v0.1.0` (M1), `v0.2.0` (M2 + actions + logs), `v0.3.0` (M3).
+- **Not done:** M4 (PRD §15: help polish, sort/filter extras, sparkline, `nodes`/`ps`/`logs`/`doctor`/`start|stop|restart`/`completion`, `agent check`), plus P1/P2 leftovers: `agent storage migrate|prune`, the `history` category, `serverpulse storage`.
+- **Not yet verified on real hardware:** the CLI fallback when the master is down, and the Linux-only storage paths (`st_dev` mount guard, `flock`, systemd drop-in, drive unplug/replug). Aggregation and container logs through the master have been used on the STBs.
 
-Run the agent locally with `go run ./cmd/serverpulse agent run --config <file>`, using `listen: "tailscale:17443"` or `127.0.0.1:17443`. Get a token from `serverpulse agent token new`.
+For local development use `task dev:agent` + `task dev:tui` (see Commands). The configs and token live in `.dev/` (gitignored); `task dev:reset` regenerates them.
 
 `prd.md` (written in Indonesian; the user communicates in Indonesian) is the source of truth for requirements. When a requirement changes, update `prd.md` and keep its cross-references consistent: Req IDs (`AGT-`, `CLI-`, `STOR-`, `SEC-`, `NFR-`), config examples in §9, command reference in §4.D, milestones in §15, Appendix A. The proto is **not** duplicated in the PRD: `proto/serverpulse/v1/pulse.proto` is authoritative.
 
@@ -75,6 +76,7 @@ task dev:tui             # TUI against it; also dev:status, dev:cli -- <args>, d
 - External systems sit behind small interfaces (`collector.SystemSource`, `collector.DockerSource`) so tests use fakes instead of gopsutil or a real daemon.
 - Probe failures degrade instead of aborting. `System.Sample` returns partial metrics plus a joined error. The Docker collector keeps the last good list and sets `Err`. Temperature is optional and silently absent.
 - `internal/auth` `methodScopes` is an allowlist. Every new RPC must be added there, or it is denied with PermissionDenied. Health RPCs skip token auth but not the peer check.
+- An agent older than the RPC returns `Unimplemented`; `client.Describe` turns that into "the agent is too old for this feature".
 - The agent config is decoded with `KnownFields(true)`, so a new config key needs a struct field, or existing configs fail to load. Validation collects all errors at once.
 - Nodes are installed by the binary itself (`sudo serverpulse agent install`; no install.sh).
   - The agent.yaml and systemd unit templates live in `internal/agent/templates/` (go:embed).
@@ -93,10 +95,13 @@ task dev:tui             # TUI against it; also dev:status, dev:cli -- <args>, d
   - Config `endpoints[].fallback` overrides the cache.
   - `StateAuthFailed` never triggers fallback.
 - Agent YAML edits (`internal/config/edit.go`) go through `yaml.Node` and must validate with `ParseAgent`, just like `cliconfig/edit.go`. Saving keeps the owner and permission bits (Linux build-tagged helper).
+  - Commands that edit agent.yaml and restart (`worker add`, `cluster join`, `storage init`) route side effects through `editEnv` (`storageEnv` adds the systemd dir, device check and clock) so tests need no root or systemd.
 - Container references resolve by exact ID, exact name, or a unique ID prefix of 4+ chars (`Docker.Resolve`).
   - Collector errors map to gRPC codes in `server/actions.go`: not found/ambiguous → NotFound, protected → PermissionDenied, no Docker → FailedPrecondition.
   - Store a `*collector.Docker` in `server.Actor` only when it is non-nil (typed-nil interface pitfall).
 - `client.Watcher` reports `Connected` only after the first snapshot arrives. On `Unauthenticated` it waits for `Reconnect()` and does not retry on its own.
+- The TUI log viewer gives every stream a generation number; messages from an older generation (after Esc or a reopen) are ignored. Scrolling is an offset from the bottom, so a paused view stays put as lines arrive.
+- The agent's audit logger fans out to journald and the storage `audit` category (`internal/agent/loghandler.go`). Container-log streams record metadata only, through the same logger.
 - Values published to other goroutines (snapshots, container lists) are built fresh each sample and treated as immutable after publishing.
 
 ## Architecture (big picture)
@@ -144,5 +149,5 @@ Cross-cutting rules that span multiple packages:
   - **Mount guard:** with `require_mount: true`, the agent writes only if the `.serverpulse-storage` marker exists *and* `data_dir` is on a different device (`st_dev`) than `/`. Otherwise it buffers in RAM and never falls back to writing to eMMC.
   - The systemd unit uses `ProtectSystem=strict`, so an external `data_dir` needs a `ReadWritePaths=` drop-in. The unit deliberately does **not** use `RequiresMountsFor=`.
 - **Proto evolution:** changes are additive only within `v1`. Use `optional` for fields that may be absent (e.g. temperature, per-container stats).
-- **CLI exit codes** are part of the contract (0–7, PRD §4.D).
+- **CLI exit codes** are part of the contract (0–7, PRD §4.D). `version` and `status` exit 4 when an endpoint is unreachable; `agent storage status` exits 7 when storage is unavailable or broken.
 - **Versioning:** SemVer git tags (`vX.Y.Z`); MINOR for new features/RPCs/config keys, PATCH for fixes. `task build*` embeds `git describe`; `dev` builds are never compared. Upgrade order is workers → master → CLI (README "Rilis & Upgrade").

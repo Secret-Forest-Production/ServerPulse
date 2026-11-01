@@ -52,7 +52,8 @@ storage:
   max_size: 512MB
 {{- if eq .Mode "master"}}
 
-# Workers this master collects from (used from milestone M2).
+# Workers this master collects from. Manage them with
+# `sudo serverpulse agent worker add|remove|list`.
 {{- if .Workers}}
 workers:
 {{- range .Workers}}

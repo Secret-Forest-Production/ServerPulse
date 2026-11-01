@@ -14,7 +14,7 @@ serverpulse/
 ├── proto/serverpulse/v1/        ← kontrak gRPC (sumber kebenaran API)
 ├── gen/serverpulse/v1/          ← kode Go HASIL GENERATE dari proto. Jangan diedit manual
 └── internal/                    ← semua logika (tidak bisa di-import dari luar module)
-    ├── cli/        root command cobra (`serverpulse ...`): dashboard, status, config
+    ├── cli/        root command cobra (`serverpulse ...`): dashboard, status, version, config
     ├── cliconfig/  baca + validasi config CLI (~/.config/serverpulse/config.yaml)
     ├── client/     koneksi gRPC ke agent + Watcher (stream + reconnect otomatis)
     ├── tui/        dashboard Bubble Tea v2 (model, view, format, logview)
@@ -54,7 +54,14 @@ flowchart LR
     aggregator --> client
     aggregator --> config
     cli --> nodecache
+    tui --> termsafe
+    tui --> version
     agent --> collector
+    agent --> storage
+    storage --> config
+    collector --> logs
+    server --> logs
+    server --> collector
     agent --> auth
     agent --> config
     agent --> netutil
@@ -70,7 +77,7 @@ flowchart LR
     config --> netutil
 ```
 
-`collector`, `auth`, `config`, dan `netutil` **tidak saling tahu tentang `agent`**. Hanya `agent` yang merangkai semuanya. Jadi kalau mau mengubah cara agent dinyalakan, cukup lihat `internal/agent/run.go`.
+`collector`, `logs`, `storage`, `auth`, `config`, dan `netutil` **tidak saling tahu tentang `agent`**. Hanya `agent` yang merangkai semuanya. Jadi kalau mau mengubah cara agent dinyalakan, cukup lihat `internal/agent/run.go`.
 
 ---
 
@@ -81,8 +88,8 @@ cmd/serverpulse/main.go
   └─ cli.NewRoot()                         internal/cli/root.go
        ├─ (tanpa subcommand) → runDashboard()  internal/cli/dashboard.go  (lihat §8)
        ├─ status            → getCluster() per endpoint → tabel / -o json   (status.go)
-       ├─ config init|validate|path        → cliconfig + testEndpoints()   (config.go)
-       ├─ version                          → version.String()
+       ├─ config init|add|remove|list|validate|path → cliconfig + testEndpoints() (config.go, config_endpoints.go)
+       ├─ version [--local]                → versi lokal + versi agent tiap node (version.go, lihat §8f)
        └─ agent.NewCommand()               internal/agent/cmd.go
             ├─ run        → newRunCmd()        → agent.Run()            (run.go)
             ├─ install    → newInstallCmd()    → installer.install()    (install.go)
@@ -90,6 +97,7 @@ cmd/serverpulse/main.go
             ├─ token new|hash                  → auth.NewToken / auth.Hash
             ├─ worker add|remove|list          → config.AddWorker… (cluster_cmd.go)
             ├─ cluster join|show-hash          → config.SetClusterTokenHash… (cluster_cmd.go)
+            ├─ storage init|status             → storage.Prepare / storage.Inspect (storage_cmd.go, lihat §8g)
             └─ config validate|init            → config.LoadAgent / RenderConfig (template.go)
 ```
 
@@ -111,21 +119,25 @@ sequenceDiagram
 
     Cmd->>Cfg: baca /etc/serverpulse/agent.yaml
     Cfg-->>Cmd: *config.Agent (sudah divalidasi)
-    Cmd->>Run: Run(ctx, cfg, log)  [ctx batal saat Ctrl+C/SIGTERM]
+    Cmd->>Cmd: storage.Open(data_dir) + logger (journald / file, §8g)
+    Cmd->>Run: Run(ctx, cfg, log, store)  [ctx batal saat Ctrl+C/SIGTERM]
     Run->>Run: auth.NewVerifier + auth.NewGuard (dari cfg.Auth)
-    Run->>Col: newCollector(cfg) → go col.Run(ctx)
+    Run->>Run: go store.Run (flush + cek storage), SIGHUP → store.Recheck
+    Run->>Col: newCollector(cfg, store) → go col.Run(ctx)
     Run->>Run: listenWithRetry (tunggu IP Tailscale ≤ 2 menit)
     Run->>Srv: server.New(opts, LocalCluster{Local: col.Snapshot})
     Run->>Srv: server.NewGRPCServer(svc, guard) → Serve(lis)
     Note over Run: blok sampai ctx selesai
     Run->>Srv: GracefulStop (maks 5 dtk, lalu Stop paksa)
+    Run->>Run: hentikan store terakhir → flush audit/state yang tersisa
 ```
 
 Poin penting:
 - **`server.Cluster`** adalah "lem" antara sumber data dan server. Server tidak tahu dari mana datanya; dia hanya memanggil `Nodes()` dan `Snapshot()`.
   - **Worker / VPS / master tanpa worker:** `server.LocalCluster{Local: col.Snapshot}`, hanya node sendiri.
   - **Master dengan worker:** `aggregator.Aggregator` (lihat §8b).
-- **`ctx`** dibuat oleh `signal.NotifyContext` di `cmd.go`. Saat dibatalkan, collector berhenti dan server dimatikan.
+- **`ctx`** dibuat oleh `signal.NotifyContext` di `cmd.go`. Saat dibatalkan, collector berhenti dan server dimatikan. Store dihentikan **paling akhir**, supaya catatan audit dari request terakhir masih sempat ditulis.
+- **`server.Options`** juga membawa `Actor` (aksi container), `Logs` (log stream), dan `Audit` (logger audit ke journald + file). Ketiganya diisi di `run.go`.
 
 ---
 
@@ -149,7 +161,9 @@ Folder: [`internal/collector/`](../internal/collector/)
 | `source.go` | Interface `SystemSource` + `GopsutilSource` (implementasi asli) | Semua akses OS lewat interface ini, supaya test bisa memakai data palsu |
 | `system.go` | `System.Sample()` mengubah data mentah jadi `pulsev1.SystemMetrics` | CPU & network adalah **rate**, jadi `System` menyimpan sampel sebelumnya (`prevCPU`, `prevNet`). Hanya boleh dipanggil dari satu goroutine. |
 | `docker.go` | `DockerSource` + `MobyDockerSource`, loop `Docker.Run()` | Kalau Docker error, **daftar terakhir tetap disimpan** dan `Err` diisi. `Refresh()` memaksa list ulang. |
-| `collector.go` | `Collector` = System + Docker + info host, dan `Snapshot()` | `Snapshot()` aman dipanggil dari goroutine mana pun (memakai atomic/mutex) |
+| `collector.go` | `Collector` = System + Docker + info host, dan `Snapshot()` | `Snapshot()` aman dipanggil dari goroutine mana pun (memakai atomic/mutex). Status storage diambil dari `Options.Storage` (= `store.Status`). |
+| `actions.go` | `Docker.Resolve` (ID / nama / awalan ID ≥ 4) dan `Docker.Act` (start/stop/restart) | Lihat §8d |
+| `logs.go` | `MobyDockerSource.ContainerLogs` dan `Docker.StreamLogs` | Jembatan ke paket `internal/logs` (§8e) |
 
 **Prinsip "jangan gagal total":** kalau satu probe gagal (misalnya disk tanpa izin), `Sample()` tetap mengembalikan metrik lain dan error-nya digabung. Collector hanya me-log error saat **teks error berubah**, supaya log tidak banjir.
 
@@ -217,6 +231,8 @@ LoadAgent(path)
 ```
 
 - `Duration` menerima `2s`, `5m`, juga `90d`. `ByteSize` menerima `512MB`, `1GB`.
+- Kategori storage punya default sendiri (`defaultCategories`). `Storage.StorageCategories()` menggabungkan default dengan isi file, jadi `audit: { max_size: 64MB }` tetap aktif dan tetap punya retensi 90 hari. Karena itu `enabled` bertipe `*bool`.
+- Untuk mengubah `agent.yaml` dari command (`worker add`, `cluster join`, `storage init`), pakai helper di `config/edit.go`. Helper itu mengedit pohon `yaml.Node` (komentar user tetap ada) dan memvalidasi hasilnya dengan `ParseAgent`.
 - Template `agent.yaml` untuk user ada di `internal/agent/templates/agent.yaml.tmpl`. `RenderConfig()` **selalu memvalidasi hasil render**, jadi template yang menghasilkan config invalid akan langsung ketahuan oleh test.
 
 ---
@@ -237,6 +253,11 @@ newInstallCmd (cmd.go)
         5. systemctl enable + restart
         6. health(): gRPC health check ke alamat listen (≤ 20 dtk)
         7. summary(): token baru, perintah uji, perintah untuk node berikutnya
+
+newUninstallCmd → installer.uninstall()
+        stop + disable, hapus unit DAN folder drop-in serverpulse-agent.service.d/
+        --purge: juga /etc/serverpulse, /var/lib/serverpulse, binary, dan user
+        (data_dir di drive eksternal TIDAK dihapus)
 ```
 
 **Kenapa struct `installer` punya field `root`, `run`, `executable`, `health`?** Supaya bisa dites tanpa Linux dan tanpa root. Di test (`install_test.go`), `root` diisi folder sementara, dan `run` diganti fungsi palsu yang hanya mencatat command. Kalau kamu menambah langkah baru di installer, **jangan memanggil `exec.Command` atau path absolut secara langsung**. Selalu lewat `i.run(...)` dan `i.path(...)`.
@@ -275,12 +296,14 @@ Run(ctx)
                         (sesi sehat > 1 menit me-reset attempt)
 ```
 
-**Model** (`tui/model.go`) menyimpan snapshot terakhir **per node_id** (`nodes map`). Itu sebabnya data dari endpoint `home` (master, nanti berisi 3 STB) dan `vps` bisa digabung di satu sidebar.
+**Model** (`tui/model.go`) menyimpan snapshot terakhir **per node_id** (`nodes map`). Itu sebabnya data dari endpoint `home` (master, berisi 3 STB) dan `vps` bisa digabung di satu sidebar.
 
 | File | Isi |
 | --- | --- |
 | `model.go` | State (node terpilih, fokus panel, cursor, filter, sort), `Update` (event, tick 1 dtk, tombol), `status()` (ONLINE→STALE→OFFLINE berdasarkan umur data di sisi CLI), `containers()` (filter + sort) |
-| `view.go` | `render()` memilih layout menurut lebar: **≥ 100** sidebar, **80–99** tab node, **< 80** satu panel per layar (HP). `box()` menggambar panel berukuran tepat w×h. |
+| `view.go` | `render()` memilih layout menurut lebar: **≥ 100** sidebar, **80–99** tab node, **< 80** satu panel per layar (HP). `box()` menggambar panel berukuran tepat w×h. Juga baris `STORE`, tanda ⚠ (agent outdated / storage bermasalah), dan peringatan API di header. |
+| `actions.go` | Tombol `s`/`x`/`r`, konfirmasi y/N, toast hasil (§8d) | |
+| `logview.go` | Log viewer layar penuh (`l` / Enter, §8e) | |
 | `format.go` | Warna (palet ANSI 16 agar cocok di tema gelap/terang), `gauge`, `humanBytes`, `fit` (potong + pad, aman untuk ANSI) |
 
 **Aturan render:** setiap frame harus **tepat** seukuran terminal. Kalau ada baris yang lebih lebar dari layar, terminal akan membungkusnya dan seluruh layout rusak. `TestRenderFitsTerminal` mengecek ini di 7 ukuran layar dan 3 fokus panel. Jalankan test itu setiap kali kamu mengubah `view.go`.
@@ -481,7 +504,7 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 ### 10.4 Menambah command CLI
 
 - Command agent masuk ke `internal/agent/cmd.go` dan didaftarkan di `NewCommand()`.
-- Command client (nanti: `status`, `logs`, ...) masuk ke `internal/cli/` dan didaftarkan di `NewRoot()`.
+- Command client (`status`, `version`, `config ...`; berikutnya `logs`, `ps`, ...) masuk ke `internal/cli/` dan didaftarkan di `NewRoot()`. Untuk routing ke master/worker dan fallback, pakai ulang `collectStatus` seperti `status` dan `version`.
 - Tulis output ke `cmd.OutOrStdout()` / `cmd.ErrOrStderr()`, **bukan** `fmt.Println`, supaya bisa dites.
 - Error yang butuh kode exit khusus dibungkus `exitcode.Wrap(...)`.
 
@@ -496,7 +519,7 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 
 | Fitur | Mulai dari |
 | --- | --- |
-| Kategori `history` (P2) | `storage.Store.Append(storage.History, …)` sudah ada jalurnya; tinggal sampler metrik + `fileBase` sudah memakai `history`. |
+| Kategori `history` (P2) | Jalur `storage.Store.Append(storage.History, …)` dan nama file `history.jsonl` sudah ada; yang belum ada adalah sampler metrik yang memanggilnya. |
 | `agent storage migrate` / `prune` (P1) | `internal/agent/storage_cmd.go`; pakai `storage.rotatedFiles` dan cek lock dengan `lockDir`. |
 | `serverpulse logs <node>/<container>` (M4) | Command baru di `internal/cli` yang memakai routing + fallback dari `status`, lalu `StreamContainerLogs` dan `termsafe.Sanitize` untuk setiap baris. |
 
@@ -510,7 +533,10 @@ Karena decoder memakai `KnownFields(true)`, key yang ada di file tapi **tidak ad
 | Komponen yang butuh OS/Docker | Interface + implementasi palsu (`fakeSystem`, `fakeDocker`) | `collector/*_test.go` |
 | Server gRPC + auth | `bufconn` (gRPC di memori) via `newHarness()` | `server/server_test.go` |
 | Installer | Folder sementara + `fakeSystem.run` yang mencatat command | `agent/install_test.go` |
-| Edit config agent (`worker add`, `cluster join`) | Config sementara + `editEnv` palsu (tanpa root/systemd) | `agent/cluster_cmd_test.go`, `config/edit_test.go` |
+| Edit config agent (`worker add`, `cluster join`, `storage init`) | Config sementara + `editEnv` / `storageEnv` palsu (tanpa root/systemd) | `agent/cluster_cmd_test.go`, `agent/storage_cmd_test.go`, `config/edit_test.go` |
+| Log stream & proxy (server) | Dua server sungguhan di `bufconn` (master → worker) dengan `fakeLogs` | `server/logs_test.go` |
+| Sanitasi terminal | Tabel input → output yang diharapkan | `termsafe/termsafe_test.go` |
+| Perbandingan versi | Tabel pasangan versi | `version/compare_test.go` |
 | Aggregator | Worker sungguhan di `127.0.0.1:0` + jam palsu | `aggregator/aggregator_test.go` |
 | Fallback | `handle`/`tick` dipanggil langsung dengan jam palsu; plus smoke test master + 2 worker via bufconn | `client/fallback_test.go`, `client/fallback_smoke_test.go` |
 | Config | String YAML → `ParseAgent` | `config/agent_test.go` |
@@ -532,11 +558,12 @@ go test ./internal/collector -run TestNetRates -v    # satu test saja
 ```bash
 # ubah proto?            → task proto
 # ubah kode?             → task test
-# coba agent di laptop   → go run ./cmd/serverpulse agent run --config dev.yaml
-#                          (pakai listen: "127.0.0.1:17443" atau "tailscale:17443")
-# coba dashboard         → go run ./cmd/serverpulse --config dev-cli.yaml
-#                          (buat dengan: serverpulse config init --config dev-cli.yaml)
+# coba agent di laptop   → task dev:agent      (config + token dibuat otomatis di .dev/)
+# coba dashboard         → task dev:tui        (terminal lain; juga dev:status, dev:cli -- <args>)
+# token dev tidak cocok? → task dev:reset
+# rilis                  → git tag vX.Y.Z (lihat README "Rilis & Upgrade")
 # build untuk STB        → task build:linux:arm64
 # deploy/upgrade di STB  → scp bin/serverpulse-linux-arm64 user@stb-1:serverpulse
-#                          lalu: sudo ./serverpulse agent install --yes
+#                          lalu: sudo ./serverpulse agent install --yes   (worker dulu, baru master)
+# cek versi semua node   → serverpulse version
 ```

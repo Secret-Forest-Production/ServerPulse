@@ -233,7 +233,7 @@ Semua command ada di **satu binary `serverpulse`** (cobra), sehingga `--help` da
 | `serverpulse config remove NAME` / `config list` | Hapus / tampilkan endpoint (endpoint terakhir tidak bisa dihapus). | P1 |
 | `serverpulse config path` | Mencetak lokasi config & cache yang dipakai. | P1 |
 | `serverpulse doctor` | Per endpoint: reachability, latensi, auth & scope token, versi agent vs CLI, status fallback cache. | P1 |
-| `serverpulse version [--local]` | Versi binary (commit, build date, Go version, `api_version`) + versi agent di tiap endpoint yang terjangkau; `--local` hanya versi lokal. | P0 |
+| `serverpulse version [--local]` | Versi binary (commit, build date, Go version, `api_version`) + versi agent di **tiap node** (dari `HostInfo.agent_version`, termasuk worker di belakang master; routing & fallback sama dengan `status`). Agent yang lebih tua dari CLI ditandai `⚠ older than this CLI`. `--local` hanya versi lokal. | P0 |
 | `serverpulse status` | Ringkasan semua node (status, CPU, RAM, disk, suhu, jumlah container running/total). | P1 |
 | `serverpulse nodes` | Daftar node, status, sumber data (`via master` / `direct`), alamat. | P1 |
 | `serverpulse ps <node> [--all]` | Daftar container di node (default hanya yang running). | P1 |

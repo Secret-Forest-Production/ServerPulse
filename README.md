@@ -527,6 +527,7 @@ task proto         # generate ulang kode dari proto
 task build         # build untuk laptop (versi diambil otomatis dari git)
 task dev:agent     # coba agent di laptop (127.0.0.1:17443, config dibuat otomatis di .dev/)
 task dev:tui       # dashboard ke agent itu (terminal lain)
+task dev:reset     # buat ulang config & token dev
 ```
 
 ---
