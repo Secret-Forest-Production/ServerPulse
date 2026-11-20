@@ -29,6 +29,8 @@ type LogRequest struct {
 	Tail          uint32
 	Follow        bool
 	Since         time.Time // zero = none; set when reopening after the end
+	IncludeStdout bool
+	IncludeStderr bool
 }
 
 // LogStream is an open log stream (the gRPC client stream).

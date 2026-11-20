@@ -5,6 +5,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
+	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
 	"github.com/Secret-Forest-Production/serverpulse/internal/agent"
 	"github.com/Secret-Forest-Production/serverpulse/internal/version"
 )
@@ -52,7 +53,19 @@ func NewRoot() *cobra.Command {
 	cache := newCacheCmd(&configPath)
 	cache.PersistentFlags().StringVar(&configPath, "config", "", "CLI config file")
 
-	root.AddCommand(ver, status, nodes, ps, storage, cache, cfgCmd, agent.NewCommand())
+	startCmd := newActionCmd(&configPath, pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_START)
+	startCmd.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	stopCmd := newActionCmd(&configPath, pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_STOP)
+	stopCmd.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	restartCmd := newActionCmd(&configPath, pulsev1.ContainerActionType_CONTAINER_ACTION_TYPE_RESTART)
+	restartCmd.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	logs := newLogsCmd(&configPath)
+	logs.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	root.AddCommand(ver, status, nodes, ps, storage, cache, startCmd, stopCmd, restartCmd, logs, cfgCmd, agent.NewCommand())
 	return root
 }
 

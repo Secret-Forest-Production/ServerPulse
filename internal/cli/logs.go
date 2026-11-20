@@ -28,10 +28,12 @@ func logsFunc(dir *directory) tui.LogsFunc {
 			conn.Close()
 		}()
 		r := &pulsev1.StreamContainerLogsRequest{
-			NodeId:      req.NodeID,
-			ContainerId: req.ContainerID,
-			TailLines:   req.Tail,
-			Follow:      req.Follow,
+			NodeId:        req.NodeID,
+			ContainerId:   req.ContainerID,
+			TailLines:     req.Tail,
+			Follow:        req.Follow,
+			IncludeStdout: req.IncludeStdout,
+			IncludeStderr: req.IncludeStderr,
 		}
 		if !req.Since.IsZero() {
 			r.Since = timestamppb.New(req.Since)
