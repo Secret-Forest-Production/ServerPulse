@@ -78,3 +78,27 @@ func TestDefaultPath(t *testing.T) {
 		t.Fatalf("default path = %q", p)
 	}
 }
+
+func TestClear(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nodes.json")
+	c := New(path)
+	// Clearing non-existent file is a no-op (no error).
+	if err := c.Clear(); err != nil {
+		t.Fatalf("clear non-existent: %v", err)
+	}
+
+	if err := c.Put("home", Entry{MasterNodeID: "stb-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("file should exist: %v", err)
+	}
+
+	if err := c.Clear(); err != nil {
+		t.Fatalf("clear existing: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("file should be removed: %v", err)
+	}
+}
+

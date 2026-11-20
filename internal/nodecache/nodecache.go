@@ -121,3 +121,18 @@ func (c *Cache) Put(endpoint string, e Entry) error {
 	}
 	return os.Rename(tmp.Name(), c.path)
 }
+
+// Clear removes the cache file if it exists.
+func (c *Cache) Clear() error {
+	if c.path == "" {
+		return errors.New("nodecache: no path")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := os.Remove(c.path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+

@@ -40,6 +40,19 @@ func NewRoot() *cobra.Command {
 	ver := newVersionCmd(&configPath)
 	ver.Flags().StringVar(&configPath, "config", "", "CLI config file")
 
-	root.AddCommand(ver, status, cfgCmd, agent.NewCommand())
+	nodes := newNodesCmd(&configPath)
+	nodes.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	ps := newPsCmd(&configPath)
+	ps.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	storage := newStorageCmd(&configPath)
+	storage.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	cache := newCacheCmd(&configPath)
+	cache.PersistentFlags().StringVar(&configPath, "config", "", "CLI config file")
+
+	root.AddCommand(ver, status, nodes, ps, storage, cache, cfgCmd, agent.NewCommand())
 	return root
 }
+
