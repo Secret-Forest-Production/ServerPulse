@@ -19,6 +19,8 @@ type Options struct {
 	SampleInterval time.Duration
 	// Storage reports the agent's storage status (STOR-09); nil omits it.
 	Storage func() *pulsev1.StorageStatus
+	// HealthCheck reports the health check engine status; nil omits it.
+	HealthCheck func() *pulsev1.HealthCheckStatus
 }
 
 type systemSample struct {
@@ -113,6 +115,9 @@ func (c *Collector) Snapshot() *pulsev1.NodeSnapshot {
 	}
 	if c.opts.Storage != nil {
 		ns.Storage = c.opts.Storage()
+	}
+	if c.opts.HealthCheck != nil {
+		ns.HealthCheck = c.opts.HealthCheck()
 	}
 	if s := c.latest.Load(); s != nil {
 		ns.System = s.metrics

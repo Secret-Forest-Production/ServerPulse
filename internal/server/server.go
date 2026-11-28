@@ -18,6 +18,7 @@ import (
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
 	"github.com/Secret-Forest-Production/serverpulse/internal/auth"
+	"github.com/Secret-Forest-Production/serverpulse/internal/healthcheck"
 	"github.com/Secret-Forest-Production/serverpulse/internal/version"
 )
 
@@ -54,6 +55,14 @@ type Options struct {
 	// DefaultTail is used when a request asks for 0 lines; MaxTail clamps.
 	DefaultTail uint32
 	MaxTail     uint32
+
+	// Healer runs manual heal cycles; nil when healthcheck is disabled.
+	Healer Healer
+}
+
+// Healer executes manual heal cycles on behalf of TriggerHeal RPC.
+type Healer interface {
+	TriggerHeal(ctx context.Context, dryRun bool, requestID string) healthcheck.HealResult
 }
 
 const (
@@ -145,6 +154,44 @@ func (s *Server) snapshot(nodeIDs []string) *pulsev1.ClusterSnapshot {
 		GeneratedAt:  timestamppb.Now(),
 		Nodes:        nodes,
 	}
+}
+
+func (s *Server) TriggerHeal(ctx context.Context, req *pulsev1.TriggerHealRequest) (*pulsev1.TriggerHealResponse, error) {
+	if s.opts.Router != nil && req.GetNodeId() != "" && req.GetNodeId() != s.opts.NodeID {
+		return s.proxyTriggerHeal(ctx, req)
+	}
+	if s.opts.Healer == nil {
+		return nil, status.Error(codes.Unimplemented, "health check engine not enabled on this node")
+	}
+
+	id, _ := auth.FromContext(ctx)
+	reqID := req.GetRequestId()
+	if reqID == "" {
+		reqID = time.Now().Format("20060102150405.000000000")
+	}
+	s.opts.Audit.Info("trigger_heal",
+		"node_id", s.opts.NodeID,
+		"dry_run", req.GetDryRun(),
+		"request_id", reqID,
+		"caller", id.Name,
+		slog.String("component", "audit"),
+	)
+
+	result := s.opts.Healer.TriggerHeal(ctx, req.GetDryRun(), reqID)
+	return &pulsev1.TriggerHealResponse{
+		Status:       result.Status,
+		ActionsTaken: result.ActionsTaken,
+		Message:      result.Message,
+	}, nil
+}
+
+func (s *Server) proxyTriggerHeal(ctx context.Context, req *pulsev1.TriggerHealRequest) (*pulsev1.TriggerHealResponse, error) {
+	conn, err := s.opts.Router.DialNode(ctx, req.GetNodeId())
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "cannot reach node %s: %v", req.GetNodeId(), err)
+	}
+	defer conn.Close()
+	return pulsev1.NewPulseServiceClient(conn).TriggerHeal(ctx, req)
 }
 
 func clampInterval(ms uint32, def time.Duration) time.Duration {

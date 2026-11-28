@@ -25,6 +25,7 @@ const (
 	PulseService_WatchCluster_FullMethodName        = "/serverpulse.v1.PulseService/WatchCluster"
 	PulseService_ContainerAction_FullMethodName     = "/serverpulse.v1.PulseService/ContainerAction"
 	PulseService_StreamContainerLogs_FullMethodName = "/serverpulse.v1.PulseService/StreamContainerLogs"
+	PulseService_TriggerHeal_FullMethodName         = "/serverpulse.v1.PulseService/TriggerHeal"
 )
 
 // PulseServiceClient is the client API for PulseService service.
@@ -48,6 +49,8 @@ type PulseServiceClient interface {
 	ContainerAction(ctx context.Context, in *ContainerActionRequest, opts ...grpc.CallOption) (*ContainerActionResponse, error)
 	// Tail and optionally follow container logs. Requires read scope.
 	StreamContainerLogs(ctx context.Context, in *StreamContainerLogsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamContainerLogsResponse], error)
+	// Trigger manual heal on a node. Requires admin scope.
+	TriggerHeal(ctx context.Context, in *TriggerHealRequest, opts ...grpc.CallOption) (*TriggerHealResponse, error)
 }
 
 type pulseServiceClient struct {
@@ -136,6 +139,16 @@ func (c *pulseServiceClient) StreamContainerLogs(ctx context.Context, in *Stream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PulseService_StreamContainerLogsClient = grpc.ServerStreamingClient[StreamContainerLogsResponse]
 
+func (c *pulseServiceClient) TriggerHeal(ctx context.Context, in *TriggerHealRequest, opts ...grpc.CallOption) (*TriggerHealResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TriggerHealResponse)
+	err := c.cc.Invoke(ctx, PulseService_TriggerHeal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PulseServiceServer is the server API for PulseService service.
 // All implementations must embed UnimplementedPulseServiceServer
 // for forward compatibility.
@@ -157,6 +170,8 @@ type PulseServiceServer interface {
 	ContainerAction(context.Context, *ContainerActionRequest) (*ContainerActionResponse, error)
 	// Tail and optionally follow container logs. Requires read scope.
 	StreamContainerLogs(*StreamContainerLogsRequest, grpc.ServerStreamingServer[StreamContainerLogsResponse]) error
+	// Trigger manual heal on a node. Requires admin scope.
+	TriggerHeal(context.Context, *TriggerHealRequest) (*TriggerHealResponse, error)
 	mustEmbedUnimplementedPulseServiceServer()
 }
 
@@ -184,6 +199,9 @@ func (UnimplementedPulseServiceServer) ContainerAction(context.Context, *Contain
 }
 func (UnimplementedPulseServiceServer) StreamContainerLogs(*StreamContainerLogsRequest, grpc.ServerStreamingServer[StreamContainerLogsResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamContainerLogs not implemented")
+}
+func (UnimplementedPulseServiceServer) TriggerHeal(context.Context, *TriggerHealRequest) (*TriggerHealResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method TriggerHeal not implemented")
 }
 func (UnimplementedPulseServiceServer) mustEmbedUnimplementedPulseServiceServer() {}
 func (UnimplementedPulseServiceServer) testEmbeddedByValue()                      {}
@@ -300,6 +318,24 @@ func _PulseService_StreamContainerLogs_Handler(srv interface{}, stream grpc.Serv
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type PulseService_StreamContainerLogsServer = grpc.ServerStreamingServer[StreamContainerLogsResponse]
 
+func _PulseService_TriggerHeal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TriggerHealRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PulseServiceServer).TriggerHeal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PulseService_TriggerHeal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PulseServiceServer).TriggerHeal(ctx, req.(*TriggerHealRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PulseService_ServiceDesc is the grpc.ServiceDesc for PulseService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -322,6 +358,10 @@ var PulseService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ContainerAction",
 			Handler:    _PulseService_ContainerAction_Handler,
+		},
+		{
+			MethodName: "TriggerHeal",
+			Handler:    _PulseService_TriggerHeal_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

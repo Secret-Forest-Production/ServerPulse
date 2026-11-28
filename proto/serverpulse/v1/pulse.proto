@@ -28,6 +28,9 @@ service PulseService {
 
   // Tail and optionally follow container logs. Requires read scope.
   rpc StreamContainerLogs(StreamContainerLogsRequest) returns (stream StreamContainerLogsResponse);
+
+  // Trigger manual heal on a node. Requires admin scope.
+  rpc TriggerHeal(TriggerHealRequest) returns (TriggerHealResponse);
 }
 
 // ---------- Info ----------
@@ -117,6 +120,7 @@ message NodeSnapshot {
   string error = 9; // master→worker connection error, if any
   HostInfo host = 10;
   StorageStatus storage = 11;
+  optional HealthCheckStatus health_check = 12;
 }
 
 message HostInfo {
@@ -221,6 +225,37 @@ message StorageStatus {
   uint64 buffered_bytes = 8; // held in RAM while UNAVAILABLE
   uint64 dropped_entries = 9; // dropped because the RAM buffer was full
   repeated StorageCategoryUsage categories = 10;
+}
+
+// ---------- Health Check ----------
+
+enum HealState {
+  HEAL_STATE_UNSPECIFIED = 0;
+  HEAL_STATE_HEALTHY = 1;
+  HEAL_STATE_DEGRADED = 2;
+  HEAL_STATE_LATCHED_FAULT = 3;
+}
+
+message HealthCheckStatus {
+  HealState state = 1;
+  uint32 attempts = 2;
+  uint32 max_attempts = 3;
+  string last_issue = 4;
+  string last_action = 5;
+  int64 last_heal_unix_ms = 6;
+  bool hardware_fault = 7;
+}
+
+message TriggerHealRequest {
+  string node_id = 1;
+  bool dry_run = 2;
+  string request_id = 3;
+}
+
+message TriggerHealResponse {
+  HealthCheckStatus status = 1;
+  repeated string actions_taken = 2;
+  string message = 3;
 }
 
 // ---------- Actions ----------

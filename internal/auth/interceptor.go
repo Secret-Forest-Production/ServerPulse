@@ -27,6 +27,7 @@ var methodScopes = map[string]Scope{
 	pulsev1.PulseService_WatchCluster_FullMethodName:        ScopeRead,
 	pulsev1.PulseService_StreamContainerLogs_FullMethodName: ScopeRead,
 	pulsev1.PulseService_ContainerAction_FullMethodName:     ScopeAdmin,
+	pulsev1.PulseService_TriggerHeal_FullMethodName:         ScopeAdmin,
 }
 
 // Health checks only reveal SERVING/NOT_SERVING and are used by probes that

@@ -65,7 +65,13 @@ func NewRoot() *cobra.Command {
 	logs := newLogsCmd(&configPath)
 	logs.Flags().StringVar(&configPath, "config", "", "CLI config file")
 
-	root.AddCommand(ver, status, nodes, ps, storage, cache, startCmd, stopCmd, restartCmd, logs, cfgCmd, agent.NewCommand())
+	doc := newDoctorCmd(&configPath)
+	doc.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	heal := newRemoteHealCmd(&configPath)
+	heal.Flags().StringVar(&configPath, "config", "", "CLI config file")
+
+	root.AddCommand(ver, status, nodes, ps, storage, cache, startCmd, stopCmd, restartCmd, logs, doc, heal, cfgCmd, agent.NewCommand())
 	return root
 }
 

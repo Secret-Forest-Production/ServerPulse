@@ -33,8 +33,9 @@ type Agent struct {
 	Logs                  Logs        `yaml:"logs"`
 	Storage               Storage     `yaml:"storage"`
 	Workers               []Worker    `yaml:"workers"`
-	ClusterClient         ClusterAuth `yaml:"cluster_client"`
-	Log                   Log         `yaml:"log"`
+	ClusterClient         ClusterAuth       `yaml:"cluster_client"`
+	Log                   Log               `yaml:"log"`
+	HealthCheck           HealthCheckConfig `yaml:"healthcheck"`
 }
 
 type Auth struct {
@@ -173,6 +174,28 @@ type Log struct {
 	Output string `yaml:"output"`
 }
 
+// HealthCheckConfig configures the auto-heal & hardware disk guard engine.
+type HealthCheckConfig struct {
+	Enabled           bool          `yaml:"enabled"`
+	Interval          Duration      `yaml:"interval"`
+	StartupDelay      Duration      `yaml:"startup_delay"`
+	Mounts            []MountTarget `yaml:"mounts"`
+	AutoMount         bool          `yaml:"auto_mount"`
+	AutoRestartDocker bool          `yaml:"auto_restart_docker"`
+	DockerService     string        `yaml:"docker_service"`
+	MaxAttempts       int           `yaml:"max_attempts"`
+	Cooldown          Duration      `yaml:"cooldown"`
+	HealthyResetAfter Duration      `yaml:"healthy_reset_after"`
+	CommandTimeout    Duration      `yaml:"command_timeout"`
+}
+
+// MountTarget describes one external mount point to monitor and heal.
+type MountTarget struct {
+	Path       string `yaml:"path"`
+	DeviceHint string `yaml:"device_hint"`
+	MarkerFile string `yaml:"marker_file"`
+}
+
 // DefaultAgent returns the defaults from PRD §7 and §9.1. Values in the
 // config file override them.
 func DefaultAgent() Agent {
@@ -202,6 +225,18 @@ func DefaultAgent() Agent {
 			MemoryBuffer:   8 << 20,
 		},
 		Log: Log{Level: "info", Format: "json", Output: "journald"},
+		HealthCheck: HealthCheckConfig{
+			Enabled:           false,
+			Interval:          Duration(20 * time.Second),
+			StartupDelay:      Duration(5 * time.Second),
+			AutoMount:         true,
+			AutoRestartDocker: true,
+			DockerService:     "docker.service",
+			MaxAttempts:       3,
+			Cooldown:          Duration(60 * time.Second),
+			HealthyResetAfter: Duration(5 * time.Minute),
+			CommandTimeout:    Duration(25 * time.Second),
+		},
 	}
 }
 

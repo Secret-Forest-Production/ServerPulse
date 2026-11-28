@@ -21,6 +21,7 @@ import (
 	"github.com/Secret-Forest-Production/serverpulse/internal/auth"
 	"github.com/Secret-Forest-Production/serverpulse/internal/collector"
 	"github.com/Secret-Forest-Production/serverpulse/internal/config"
+	"github.com/Secret-Forest-Production/serverpulse/internal/healthcheck"
 	"github.com/Secret-Forest-Production/serverpulse/internal/netutil"
 	"github.com/Secret-Forest-Production/serverpulse/internal/server"
 	"github.com/Secret-Forest-Production/serverpulse/internal/storage"
@@ -68,7 +69,19 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger, store *storag
 	}()
 	go recheckOnHangup(ctx, store)
 
-	col := newCollector(cfg, log, store)
+	col := newCollector(cfg, log, store, nil)
+	var healer server.Healer
+	if cfg.HealthCheck.Enabled {
+		probe := healthcheck.NewLinuxProbe()
+		var dockerRefresh func()
+		if d := col.Docker(); d != nil {
+			dockerRefresh = d.Refresh
+		}
+		hcEngine := healthcheck.New(cfg.HealthCheck, probe, store.Recheck, dockerRefresh, log.With("component", "healthcheck"))
+		go hcEngine.Run(ctx)
+		healer = hcEngine
+		col = newCollector(cfg, log, store, hcEngine.Status)
+	}
 	go col.Run(ctx)
 
 	lis, err := listenWithRetry(ctx, cfg.Listen, log)
@@ -126,6 +139,7 @@ func Run(ctx context.Context, cfg *config.Agent, log *slog.Logger, store *storag
 		MaxLogStreams:  cfg.Logs.MaxStreams,
 		DefaultTail:    cfg.Logs.DefaultTail,
 		MaxTail:        cfg.Logs.MaxTail,
+		Healer:         healer,
 	}, cluster)
 	gs, hs := server.NewGRPCServer(svc, guard, log)
 	hs.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
@@ -172,7 +186,7 @@ func recheckOnHangup(ctx context.Context, store *storage.Store) {
 	}
 }
 
-func newCollector(cfg *config.Agent, log *slog.Logger, store *storage.Store) *collector.Collector {
+func newCollector(cfg *config.Agent, log *slog.Logger, store *storage.Store, hcStatus func() *pulsev1.HealthCheckStatus) *collector.Collector {
 	sys := collector.NewSystem(collector.GopsutilSource{}, collector.SystemOptions{
 		DiskMountInclude:    cfg.Collector.DiskMountInclude,
 		NetInterfaceExclude: cfg.Collector.NetInterfaceExclude,
@@ -198,6 +212,7 @@ func newCollector(cfg *config.Agent, log *slog.Logger, store *storage.Store) *co
 		AgentVersion:   version.Version,
 		SampleInterval: cfg.Collector.SampleInterval.D(),
 		Storage:        store.Status,
+		HealthCheck:    hcStatus,
 	}, sys, dock, log.With("component", "collector"))
 }
 

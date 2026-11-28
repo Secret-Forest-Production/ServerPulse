@@ -294,6 +294,58 @@ func (StorageState) EnumDescriptor() ([]byte, []int) {
 	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{4}
 }
 
+type HealState int32
+
+const (
+	HealState_HEAL_STATE_UNSPECIFIED   HealState = 0
+	HealState_HEAL_STATE_HEALTHY       HealState = 1
+	HealState_HEAL_STATE_DEGRADED      HealState = 2
+	HealState_HEAL_STATE_LATCHED_FAULT HealState = 3
+)
+
+// Enum value maps for HealState.
+var (
+	HealState_name = map[int32]string{
+		0: "HEAL_STATE_UNSPECIFIED",
+		1: "HEAL_STATE_HEALTHY",
+		2: "HEAL_STATE_DEGRADED",
+		3: "HEAL_STATE_LATCHED_FAULT",
+	}
+	HealState_value = map[string]int32{
+		"HEAL_STATE_UNSPECIFIED":   0,
+		"HEAL_STATE_HEALTHY":       1,
+		"HEAL_STATE_DEGRADED":      2,
+		"HEAL_STATE_LATCHED_FAULT": 3,
+	}
+)
+
+func (x HealState) Enum() *HealState {
+	p := new(HealState)
+	*p = x
+	return p
+}
+
+func (x HealState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HealState) Descriptor() protoreflect.EnumDescriptor {
+	return file_serverpulse_v1_pulse_proto_enumTypes[5].Descriptor()
+}
+
+func (HealState) Type() protoreflect.EnumType {
+	return &file_serverpulse_v1_pulse_proto_enumTypes[5]
+}
+
+func (x HealState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HealState.Descriptor instead.
+func (HealState) EnumDescriptor() ([]byte, []int) {
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{5}
+}
+
 type ContainerActionType int32
 
 const (
@@ -330,11 +382,11 @@ func (x ContainerActionType) String() string {
 }
 
 func (ContainerActionType) Descriptor() protoreflect.EnumDescriptor {
-	return file_serverpulse_v1_pulse_proto_enumTypes[5].Descriptor()
+	return file_serverpulse_v1_pulse_proto_enumTypes[6].Descriptor()
 }
 
 func (ContainerActionType) Type() protoreflect.EnumType {
-	return &file_serverpulse_v1_pulse_proto_enumTypes[5]
+	return &file_serverpulse_v1_pulse_proto_enumTypes[6]
 }
 
 func (x ContainerActionType) Number() protoreflect.EnumNumber {
@@ -343,7 +395,7 @@ func (x ContainerActionType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerActionType.Descriptor instead.
 func (ContainerActionType) EnumDescriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{5}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{6}
 }
 
 type LogStream int32
@@ -379,11 +431,11 @@ func (x LogStream) String() string {
 }
 
 func (LogStream) Descriptor() protoreflect.EnumDescriptor {
-	return file_serverpulse_v1_pulse_proto_enumTypes[6].Descriptor()
+	return file_serverpulse_v1_pulse_proto_enumTypes[7].Descriptor()
 }
 
 func (LogStream) Type() protoreflect.EnumType {
-	return &file_serverpulse_v1_pulse_proto_enumTypes[6]
+	return &file_serverpulse_v1_pulse_proto_enumTypes[7]
 }
 
 func (x LogStream) Number() protoreflect.EnumNumber {
@@ -392,7 +444,7 @@ func (x LogStream) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LogStream.Descriptor instead.
 func (LogStream) EnumDescriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{6}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{7}
 }
 
 type GetAgentInfoRequest struct {
@@ -966,6 +1018,7 @@ type NodeSnapshot struct {
 	Error         string                 `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`                                // master→worker connection error, if any
 	Host          *HostInfo              `protobuf:"bytes,10,opt,name=host,proto3" json:"host,omitempty"`
 	Storage       *StorageStatus         `protobuf:"bytes,11,opt,name=storage,proto3" json:"storage,omitempty"`
+	HealthCheck   *HealthCheckStatus     `protobuf:"bytes,12,opt,name=health_check,json=healthCheck,proto3,oneof" json:"health_check,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1073,6 +1126,13 @@ func (x *NodeSnapshot) GetHost() *HostInfo {
 func (x *NodeSnapshot) GetStorage() *StorageStatus {
 	if x != nil {
 		return x.Storage
+	}
+	return nil
+}
+
+func (x *NodeSnapshot) GetHealthCheck() *HealthCheckStatus {
+	if x != nil {
+		return x.HealthCheck
 	}
 	return nil
 }
@@ -1793,6 +1853,218 @@ func (x *StorageStatus) GetCategories() []*StorageCategoryUsage {
 	return nil
 }
 
+type HealthCheckStatus struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	State          HealState              `protobuf:"varint,1,opt,name=state,proto3,enum=serverpulse.v1.HealState" json:"state,omitempty"`
+	Attempts       uint32                 `protobuf:"varint,2,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	MaxAttempts    uint32                 `protobuf:"varint,3,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
+	LastIssue      string                 `protobuf:"bytes,4,opt,name=last_issue,json=lastIssue,proto3" json:"last_issue,omitempty"`
+	LastAction     string                 `protobuf:"bytes,5,opt,name=last_action,json=lastAction,proto3" json:"last_action,omitempty"`
+	LastHealUnixMs int64                  `protobuf:"varint,6,opt,name=last_heal_unix_ms,json=lastHealUnixMs,proto3" json:"last_heal_unix_ms,omitempty"`
+	HardwareFault  bool                   `protobuf:"varint,7,opt,name=hardware_fault,json=hardwareFault,proto3" json:"hardware_fault,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *HealthCheckStatus) Reset() {
+	*x = HealthCheckStatus{}
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthCheckStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthCheckStatus) ProtoMessage() {}
+
+func (x *HealthCheckStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthCheckStatus.ProtoReflect.Descriptor instead.
+func (*HealthCheckStatus) Descriptor() ([]byte, []int) {
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *HealthCheckStatus) GetState() HealState {
+	if x != nil {
+		return x.State
+	}
+	return HealState_HEAL_STATE_UNSPECIFIED
+}
+
+func (x *HealthCheckStatus) GetAttempts() uint32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *HealthCheckStatus) GetMaxAttempts() uint32 {
+	if x != nil {
+		return x.MaxAttempts
+	}
+	return 0
+}
+
+func (x *HealthCheckStatus) GetLastIssue() string {
+	if x != nil {
+		return x.LastIssue
+	}
+	return ""
+}
+
+func (x *HealthCheckStatus) GetLastAction() string {
+	if x != nil {
+		return x.LastAction
+	}
+	return ""
+}
+
+func (x *HealthCheckStatus) GetLastHealUnixMs() int64 {
+	if x != nil {
+		return x.LastHealUnixMs
+	}
+	return 0
+}
+
+func (x *HealthCheckStatus) GetHardwareFault() bool {
+	if x != nil {
+		return x.HardwareFault
+	}
+	return false
+}
+
+type TriggerHealRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	DryRun        bool                   `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TriggerHealRequest) Reset() {
+	*x = TriggerHealRequest{}
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriggerHealRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriggerHealRequest) ProtoMessage() {}
+
+func (x *TriggerHealRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriggerHealRequest.ProtoReflect.Descriptor instead.
+func (*TriggerHealRequest) Descriptor() ([]byte, []int) {
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *TriggerHealRequest) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *TriggerHealRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *TriggerHealRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+type TriggerHealResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *HealthCheckStatus     `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	ActionsTaken  []string               `protobuf:"bytes,2,rep,name=actions_taken,json=actionsTaken,proto3" json:"actions_taken,omitempty"`
+	Message       string                 `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TriggerHealResponse) Reset() {
+	*x = TriggerHealResponse{}
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriggerHealResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriggerHealResponse) ProtoMessage() {}
+
+func (x *TriggerHealResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriggerHealResponse.ProtoReflect.Descriptor instead.
+func (*TriggerHealResponse) Descriptor() ([]byte, []int) {
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *TriggerHealResponse) GetStatus() *HealthCheckStatus {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *TriggerHealResponse) GetActionsTaken() []string {
+	if x != nil {
+		return x.ActionsTaken
+	}
+	return nil
+}
+
+func (x *TriggerHealResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 type ContainerActionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1805,7 +2077,7 @@ type ContainerActionRequest struct {
 
 func (x *ContainerActionRequest) Reset() {
 	*x = ContainerActionRequest{}
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[19]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1817,7 +2089,7 @@ func (x *ContainerActionRequest) String() string {
 func (*ContainerActionRequest) ProtoMessage() {}
 
 func (x *ContainerActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[19]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1830,7 +2102,7 @@ func (x *ContainerActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerActionRequest.ProtoReflect.Descriptor instead.
 func (*ContainerActionRequest) Descriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{19}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ContainerActionRequest) GetNodeId() string {
@@ -1872,7 +2144,7 @@ type ContainerActionResponse struct {
 
 func (x *ContainerActionResponse) Reset() {
 	*x = ContainerActionResponse{}
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[20]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1884,7 +2156,7 @@ func (x *ContainerActionResponse) String() string {
 func (*ContainerActionResponse) ProtoMessage() {}
 
 func (x *ContainerActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[20]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1897,7 +2169,7 @@ func (x *ContainerActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerActionResponse.ProtoReflect.Descriptor instead.
 func (*ContainerActionResponse) Descriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{20}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ContainerActionResponse) GetRequestId() string {
@@ -1936,7 +2208,7 @@ type StreamContainerLogsRequest struct {
 
 func (x *StreamContainerLogsRequest) Reset() {
 	*x = StreamContainerLogsRequest{}
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[21]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1948,7 +2220,7 @@ func (x *StreamContainerLogsRequest) String() string {
 func (*StreamContainerLogsRequest) ProtoMessage() {}
 
 func (x *StreamContainerLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[21]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1961,7 +2233,7 @@ func (x *StreamContainerLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamContainerLogsRequest.ProtoReflect.Descriptor instead.
 func (*StreamContainerLogsRequest) Descriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{21}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *StreamContainerLogsRequest) GetNodeId() string {
@@ -2025,7 +2297,7 @@ type LogEntry struct {
 
 func (x *LogEntry) Reset() {
 	*x = LogEntry{}
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[22]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2037,7 +2309,7 @@ func (x *LogEntry) String() string {
 func (*LogEntry) ProtoMessage() {}
 
 func (x *LogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[22]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2050,7 +2322,7 @@ func (x *LogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogEntry.ProtoReflect.Descriptor instead.
 func (*LogEntry) Descriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{22}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *LogEntry) GetTimestamp() *timestamppb.Timestamp {
@@ -2093,7 +2365,7 @@ type StreamContainerLogsResponse struct {
 
 func (x *StreamContainerLogsResponse) Reset() {
 	*x = StreamContainerLogsResponse{}
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[23]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2105,7 +2377,7 @@ func (x *StreamContainerLogsResponse) String() string {
 func (*StreamContainerLogsResponse) ProtoMessage() {}
 
 func (x *StreamContainerLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_serverpulse_v1_pulse_proto_msgTypes[23]
+	mi := &file_serverpulse_v1_pulse_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2118,7 +2390,7 @@ func (x *StreamContainerLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamContainerLogsResponse.ProtoReflect.Descriptor instead.
 func (*StreamContainerLogsResponse) Descriptor() ([]byte, []int) {
-	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{23}
+	return file_serverpulse_v1_pulse_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *StreamContainerLogsResponse) GetEntries() []*LogEntry {
@@ -2179,7 +2451,7 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"\x0fClusterSnapshot\x12$\n" +
 	"\x0esource_node_id\x18\x01 \x01(\tR\fsourceNodeId\x12=\n" +
 	"\fgenerated_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vgeneratedAt\x122\n" +
-	"\x05nodes\x18\x03 \x03(\v2\x1c.serverpulse.v1.NodeSnapshotR\x05nodes\"\xe5\x03\n" +
+	"\x05nodes\x18\x03 \x03(\v2\x1c.serverpulse.v1.NodeSnapshotR\x05nodes\"\xc1\x04\n" +
 	"\fNodeSnapshot\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1a\n" +
@@ -2194,7 +2466,9 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"\x05error\x18\t \x01(\tR\x05error\x12,\n" +
 	"\x04host\x18\n" +
 	" \x01(\v2\x18.serverpulse.v1.HostInfoR\x04host\x127\n" +
-	"\astorage\x18\v \x01(\v2\x1d.serverpulse.v1.StorageStatusR\astorage\"\x88\x01\n" +
+	"\astorage\x18\v \x01(\v2\x1d.serverpulse.v1.StorageStatusR\astorage\x12I\n" +
+	"\fhealth_check\x18\f \x01(\v2!.serverpulse.v1.HealthCheckStatusH\x00R\vhealthCheck\x88\x01\x01B\x0f\n" +
+	"\r_health_check\"\x88\x01\n" +
 	"\bHostInfo\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x16\n" +
 	"\x06kernel\x18\x02 \x01(\tR\x06kernel\x12\x12\n" +
@@ -2281,7 +2555,26 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"\n" +
 	"categories\x18\n" +
 	" \x03(\v2$.serverpulse.v1.StorageCategoryUsageR\n" +
-	"categories\"\xb0\x01\n" +
+	"categories\"\x95\x02\n" +
+	"\x11HealthCheckStatus\x12/\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x19.serverpulse.v1.HealStateR\x05state\x12\x1a\n" +
+	"\battempts\x18\x02 \x01(\rR\battempts\x12!\n" +
+	"\fmax_attempts\x18\x03 \x01(\rR\vmaxAttempts\x12\x1d\n" +
+	"\n" +
+	"last_issue\x18\x04 \x01(\tR\tlastIssue\x12\x1f\n" +
+	"\vlast_action\x18\x05 \x01(\tR\n" +
+	"lastAction\x12)\n" +
+	"\x11last_heal_unix_ms\x18\x06 \x01(\x03R\x0elastHealUnixMs\x12%\n" +
+	"\x0ehardware_fault\x18\a \x01(\bR\rhardwareFault\"e\n" +
+	"\x12TriggerHealRequest\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x17\n" +
+	"\adry_run\x18\x02 \x01(\bR\x06dryRun\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x8f\x01\n" +
+	"\x13TriggerHealResponse\x129\n" +
+	"\x06status\x18\x01 \x01(\v2!.serverpulse.v1.HealthCheckStatusR\x06status\x12#\n" +
+	"\ractions_taken\x18\x02 \x03(\tR\factionsTaken\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\"\xb0\x01\n" +
 	"\x16ContainerActionRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12!\n" +
 	"\fcontainer_id\x18\x02 \x01(\tR\vcontainerId\x12;\n" +
@@ -2341,7 +2634,12 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"\x17STORAGE_STATE_LOW_SPACE\x10\x02\x12\x1f\n" +
 	"\x1bSTORAGE_STATE_QUOTA_REACHED\x10\x03\x12\x1d\n" +
 	"\x19STORAGE_STATE_UNAVAILABLE\x10\x04\x12\x17\n" +
-	"\x13STORAGE_STATE_ERROR\x10\x05*\xa0\x01\n" +
+	"\x13STORAGE_STATE_ERROR\x10\x05*v\n" +
+	"\tHealState\x12\x1a\n" +
+	"\x16HEAL_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12HEAL_STATE_HEALTHY\x10\x01\x12\x17\n" +
+	"\x13HEAL_STATE_DEGRADED\x10\x02\x12\x1c\n" +
+	"\x18HEAL_STATE_LATCHED_FAULT\x10\x03*\xa0\x01\n" +
 	"\x13ContainerActionType\x12%\n" +
 	"!CONTAINER_ACTION_TYPE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bCONTAINER_ACTION_TYPE_START\x10\x01\x12\x1e\n" +
@@ -2350,7 +2648,7 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"\tLogStream\x12\x1a\n" +
 	"\x16LOG_STREAM_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11LOG_STREAM_STDOUT\x10\x01\x12\x15\n" +
-	"\x11LOG_STREAM_STDERR\x10\x022\xc3\x04\n" +
+	"\x11LOG_STREAM_STDERR\x10\x022\x9b\x05\n" +
 	"\fPulseService\x12Y\n" +
 	"\fGetAgentInfo\x12#.serverpulse.v1.GetAgentInfoRequest\x1a$.serverpulse.v1.GetAgentInfoResponse\x12P\n" +
 	"\tListNodes\x12 .serverpulse.v1.ListNodesRequest\x1a!.serverpulse.v1.ListNodesResponse\x12S\n" +
@@ -2358,7 +2656,8 @@ const file_serverpulse_v1_pulse_proto_rawDesc = "" +
 	"GetCluster\x12!.serverpulse.v1.GetClusterRequest\x1a\".serverpulse.v1.GetClusterResponse\x12[\n" +
 	"\fWatchCluster\x12#.serverpulse.v1.WatchClusterRequest\x1a$.serverpulse.v1.WatchClusterResponse0\x01\x12b\n" +
 	"\x0fContainerAction\x12&.serverpulse.v1.ContainerActionRequest\x1a'.serverpulse.v1.ContainerActionResponse\x12p\n" +
-	"\x13StreamContainerLogs\x12*.serverpulse.v1.StreamContainerLogsRequest\x1a+.serverpulse.v1.StreamContainerLogsResponse0\x01BLZJgithub.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1;pulsev1b\x06proto3"
+	"\x13StreamContainerLogs\x12*.serverpulse.v1.StreamContainerLogsRequest\x1a+.serverpulse.v1.StreamContainerLogsResponse0\x01\x12V\n" +
+	"\vTriggerHeal\x12\".serverpulse.v1.TriggerHealRequest\x1a#.serverpulse.v1.TriggerHealResponseBLZJgithub.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1;pulsev1b\x06proto3"
 
 var (
 	file_serverpulse_v1_pulse_proto_rawDescOnce sync.Once
@@ -2372,88 +2671,97 @@ func file_serverpulse_v1_pulse_proto_rawDescGZIP() []byte {
 	return file_serverpulse_v1_pulse_proto_rawDescData
 }
 
-var file_serverpulse_v1_pulse_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_serverpulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_serverpulse_v1_pulse_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_serverpulse_v1_pulse_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_serverpulse_v1_pulse_proto_goTypes = []any{
 	(AgentMode)(0),                      // 0: serverpulse.v1.AgentMode
 	(TokenScope)(0),                     // 1: serverpulse.v1.TokenScope
 	(NodeStatus)(0),                     // 2: serverpulse.v1.NodeStatus
 	(ContainerState)(0),                 // 3: serverpulse.v1.ContainerState
 	(StorageState)(0),                   // 4: serverpulse.v1.StorageState
-	(ContainerActionType)(0),            // 5: serverpulse.v1.ContainerActionType
-	(LogStream)(0),                      // 6: serverpulse.v1.LogStream
-	(*GetAgentInfoRequest)(nil),         // 7: serverpulse.v1.GetAgentInfoRequest
-	(*GetAgentInfoResponse)(nil),        // 8: serverpulse.v1.GetAgentInfoResponse
-	(*AgentInfo)(nil),                   // 9: serverpulse.v1.AgentInfo
-	(*ListNodesRequest)(nil),            // 10: serverpulse.v1.ListNodesRequest
-	(*NodeRef)(nil),                     // 11: serverpulse.v1.NodeRef
-	(*ListNodesResponse)(nil),           // 12: serverpulse.v1.ListNodesResponse
-	(*GetClusterRequest)(nil),           // 13: serverpulse.v1.GetClusterRequest
-	(*GetClusterResponse)(nil),          // 14: serverpulse.v1.GetClusterResponse
-	(*WatchClusterRequest)(nil),         // 15: serverpulse.v1.WatchClusterRequest
-	(*WatchClusterResponse)(nil),        // 16: serverpulse.v1.WatchClusterResponse
-	(*ClusterSnapshot)(nil),             // 17: serverpulse.v1.ClusterSnapshot
-	(*NodeSnapshot)(nil),                // 18: serverpulse.v1.NodeSnapshot
-	(*HostInfo)(nil),                    // 19: serverpulse.v1.HostInfo
-	(*SystemMetrics)(nil),               // 20: serverpulse.v1.SystemMetrics
-	(*DiskUsage)(nil),                   // 21: serverpulse.v1.DiskUsage
-	(*NetInterface)(nil),                // 22: serverpulse.v1.NetInterface
-	(*Container)(nil),                   // 23: serverpulse.v1.Container
-	(*StorageCategoryUsage)(nil),        // 24: serverpulse.v1.StorageCategoryUsage
-	(*StorageStatus)(nil),               // 25: serverpulse.v1.StorageStatus
-	(*ContainerActionRequest)(nil),      // 26: serverpulse.v1.ContainerActionRequest
-	(*ContainerActionResponse)(nil),     // 27: serverpulse.v1.ContainerActionResponse
-	(*StreamContainerLogsRequest)(nil),  // 28: serverpulse.v1.StreamContainerLogsRequest
-	(*LogEntry)(nil),                    // 29: serverpulse.v1.LogEntry
-	(*StreamContainerLogsResponse)(nil), // 30: serverpulse.v1.StreamContainerLogsResponse
-	(*timestamppb.Timestamp)(nil),       // 31: google.protobuf.Timestamp
+	(HealState)(0),                      // 5: serverpulse.v1.HealState
+	(ContainerActionType)(0),            // 6: serverpulse.v1.ContainerActionType
+	(LogStream)(0),                      // 7: serverpulse.v1.LogStream
+	(*GetAgentInfoRequest)(nil),         // 8: serverpulse.v1.GetAgentInfoRequest
+	(*GetAgentInfoResponse)(nil),        // 9: serverpulse.v1.GetAgentInfoResponse
+	(*AgentInfo)(nil),                   // 10: serverpulse.v1.AgentInfo
+	(*ListNodesRequest)(nil),            // 11: serverpulse.v1.ListNodesRequest
+	(*NodeRef)(nil),                     // 12: serverpulse.v1.NodeRef
+	(*ListNodesResponse)(nil),           // 13: serverpulse.v1.ListNodesResponse
+	(*GetClusterRequest)(nil),           // 14: serverpulse.v1.GetClusterRequest
+	(*GetClusterResponse)(nil),          // 15: serverpulse.v1.GetClusterResponse
+	(*WatchClusterRequest)(nil),         // 16: serverpulse.v1.WatchClusterRequest
+	(*WatchClusterResponse)(nil),        // 17: serverpulse.v1.WatchClusterResponse
+	(*ClusterSnapshot)(nil),             // 18: serverpulse.v1.ClusterSnapshot
+	(*NodeSnapshot)(nil),                // 19: serverpulse.v1.NodeSnapshot
+	(*HostInfo)(nil),                    // 20: serverpulse.v1.HostInfo
+	(*SystemMetrics)(nil),               // 21: serverpulse.v1.SystemMetrics
+	(*DiskUsage)(nil),                   // 22: serverpulse.v1.DiskUsage
+	(*NetInterface)(nil),                // 23: serverpulse.v1.NetInterface
+	(*Container)(nil),                   // 24: serverpulse.v1.Container
+	(*StorageCategoryUsage)(nil),        // 25: serverpulse.v1.StorageCategoryUsage
+	(*StorageStatus)(nil),               // 26: serverpulse.v1.StorageStatus
+	(*HealthCheckStatus)(nil),           // 27: serverpulse.v1.HealthCheckStatus
+	(*TriggerHealRequest)(nil),          // 28: serverpulse.v1.TriggerHealRequest
+	(*TriggerHealResponse)(nil),         // 29: serverpulse.v1.TriggerHealResponse
+	(*ContainerActionRequest)(nil),      // 30: serverpulse.v1.ContainerActionRequest
+	(*ContainerActionResponse)(nil),     // 31: serverpulse.v1.ContainerActionResponse
+	(*StreamContainerLogsRequest)(nil),  // 32: serverpulse.v1.StreamContainerLogsRequest
+	(*LogEntry)(nil),                    // 33: serverpulse.v1.LogEntry
+	(*StreamContainerLogsResponse)(nil), // 34: serverpulse.v1.StreamContainerLogsResponse
+	(*timestamppb.Timestamp)(nil),       // 35: google.protobuf.Timestamp
 }
 var file_serverpulse_v1_pulse_proto_depIdxs = []int32{
-	9,  // 0: serverpulse.v1.GetAgentInfoResponse.info:type_name -> serverpulse.v1.AgentInfo
+	10, // 0: serverpulse.v1.GetAgentInfoResponse.info:type_name -> serverpulse.v1.AgentInfo
 	0,  // 1: serverpulse.v1.AgentInfo.mode:type_name -> serverpulse.v1.AgentMode
 	1,  // 2: serverpulse.v1.AgentInfo.caller_scope:type_name -> serverpulse.v1.TokenScope
 	0,  // 3: serverpulse.v1.NodeRef.mode:type_name -> serverpulse.v1.AgentMode
-	11, // 4: serverpulse.v1.ListNodesResponse.nodes:type_name -> serverpulse.v1.NodeRef
-	17, // 5: serverpulse.v1.GetClusterResponse.snapshot:type_name -> serverpulse.v1.ClusterSnapshot
-	17, // 6: serverpulse.v1.WatchClusterResponse.snapshot:type_name -> serverpulse.v1.ClusterSnapshot
-	31, // 7: serverpulse.v1.ClusterSnapshot.generated_at:type_name -> google.protobuf.Timestamp
-	18, // 8: serverpulse.v1.ClusterSnapshot.nodes:type_name -> serverpulse.v1.NodeSnapshot
+	12, // 4: serverpulse.v1.ListNodesResponse.nodes:type_name -> serverpulse.v1.NodeRef
+	18, // 5: serverpulse.v1.GetClusterResponse.snapshot:type_name -> serverpulse.v1.ClusterSnapshot
+	18, // 6: serverpulse.v1.WatchClusterResponse.snapshot:type_name -> serverpulse.v1.ClusterSnapshot
+	35, // 7: serverpulse.v1.ClusterSnapshot.generated_at:type_name -> google.protobuf.Timestamp
+	19, // 8: serverpulse.v1.ClusterSnapshot.nodes:type_name -> serverpulse.v1.NodeSnapshot
 	2,  // 9: serverpulse.v1.NodeSnapshot.status:type_name -> serverpulse.v1.NodeStatus
-	31, // 10: serverpulse.v1.NodeSnapshot.last_seen:type_name -> google.protobuf.Timestamp
-	20, // 11: serverpulse.v1.NodeSnapshot.system:type_name -> serverpulse.v1.SystemMetrics
-	23, // 12: serverpulse.v1.NodeSnapshot.containers:type_name -> serverpulse.v1.Container
-	19, // 13: serverpulse.v1.NodeSnapshot.host:type_name -> serverpulse.v1.HostInfo
-	25, // 14: serverpulse.v1.NodeSnapshot.storage:type_name -> serverpulse.v1.StorageStatus
-	21, // 15: serverpulse.v1.SystemMetrics.disks:type_name -> serverpulse.v1.DiskUsage
-	22, // 16: serverpulse.v1.SystemMetrics.net:type_name -> serverpulse.v1.NetInterface
-	3,  // 17: serverpulse.v1.Container.state:type_name -> serverpulse.v1.ContainerState
-	31, // 18: serverpulse.v1.Container.created_at:type_name -> google.protobuf.Timestamp
-	31, // 19: serverpulse.v1.Container.stats_at:type_name -> google.protobuf.Timestamp
-	4,  // 20: serverpulse.v1.StorageStatus.state:type_name -> serverpulse.v1.StorageState
-	24, // 21: serverpulse.v1.StorageStatus.categories:type_name -> serverpulse.v1.StorageCategoryUsage
-	5,  // 22: serverpulse.v1.ContainerActionRequest.action:type_name -> serverpulse.v1.ContainerActionType
-	3,  // 23: serverpulse.v1.ContainerActionResponse.new_state:type_name -> serverpulse.v1.ContainerState
-	31, // 24: serverpulse.v1.StreamContainerLogsRequest.since:type_name -> google.protobuf.Timestamp
-	31, // 25: serverpulse.v1.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
-	6,  // 26: serverpulse.v1.LogEntry.stream:type_name -> serverpulse.v1.LogStream
-	29, // 27: serverpulse.v1.StreamContainerLogsResponse.entries:type_name -> serverpulse.v1.LogEntry
-	7,  // 28: serverpulse.v1.PulseService.GetAgentInfo:input_type -> serverpulse.v1.GetAgentInfoRequest
-	10, // 29: serverpulse.v1.PulseService.ListNodes:input_type -> serverpulse.v1.ListNodesRequest
-	13, // 30: serverpulse.v1.PulseService.GetCluster:input_type -> serverpulse.v1.GetClusterRequest
-	15, // 31: serverpulse.v1.PulseService.WatchCluster:input_type -> serverpulse.v1.WatchClusterRequest
-	26, // 32: serverpulse.v1.PulseService.ContainerAction:input_type -> serverpulse.v1.ContainerActionRequest
-	28, // 33: serverpulse.v1.PulseService.StreamContainerLogs:input_type -> serverpulse.v1.StreamContainerLogsRequest
-	8,  // 34: serverpulse.v1.PulseService.GetAgentInfo:output_type -> serverpulse.v1.GetAgentInfoResponse
-	12, // 35: serverpulse.v1.PulseService.ListNodes:output_type -> serverpulse.v1.ListNodesResponse
-	14, // 36: serverpulse.v1.PulseService.GetCluster:output_type -> serverpulse.v1.GetClusterResponse
-	16, // 37: serverpulse.v1.PulseService.WatchCluster:output_type -> serverpulse.v1.WatchClusterResponse
-	27, // 38: serverpulse.v1.PulseService.ContainerAction:output_type -> serverpulse.v1.ContainerActionResponse
-	30, // 39: serverpulse.v1.PulseService.StreamContainerLogs:output_type -> serverpulse.v1.StreamContainerLogsResponse
-	34, // [34:40] is the sub-list for method output_type
-	28, // [28:34] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	35, // 10: serverpulse.v1.NodeSnapshot.last_seen:type_name -> google.protobuf.Timestamp
+	21, // 11: serverpulse.v1.NodeSnapshot.system:type_name -> serverpulse.v1.SystemMetrics
+	24, // 12: serverpulse.v1.NodeSnapshot.containers:type_name -> serverpulse.v1.Container
+	20, // 13: serverpulse.v1.NodeSnapshot.host:type_name -> serverpulse.v1.HostInfo
+	26, // 14: serverpulse.v1.NodeSnapshot.storage:type_name -> serverpulse.v1.StorageStatus
+	27, // 15: serverpulse.v1.NodeSnapshot.health_check:type_name -> serverpulse.v1.HealthCheckStatus
+	22, // 16: serverpulse.v1.SystemMetrics.disks:type_name -> serverpulse.v1.DiskUsage
+	23, // 17: serverpulse.v1.SystemMetrics.net:type_name -> serverpulse.v1.NetInterface
+	3,  // 18: serverpulse.v1.Container.state:type_name -> serverpulse.v1.ContainerState
+	35, // 19: serverpulse.v1.Container.created_at:type_name -> google.protobuf.Timestamp
+	35, // 20: serverpulse.v1.Container.stats_at:type_name -> google.protobuf.Timestamp
+	4,  // 21: serverpulse.v1.StorageStatus.state:type_name -> serverpulse.v1.StorageState
+	25, // 22: serverpulse.v1.StorageStatus.categories:type_name -> serverpulse.v1.StorageCategoryUsage
+	5,  // 23: serverpulse.v1.HealthCheckStatus.state:type_name -> serverpulse.v1.HealState
+	27, // 24: serverpulse.v1.TriggerHealResponse.status:type_name -> serverpulse.v1.HealthCheckStatus
+	6,  // 25: serverpulse.v1.ContainerActionRequest.action:type_name -> serverpulse.v1.ContainerActionType
+	3,  // 26: serverpulse.v1.ContainerActionResponse.new_state:type_name -> serverpulse.v1.ContainerState
+	35, // 27: serverpulse.v1.StreamContainerLogsRequest.since:type_name -> google.protobuf.Timestamp
+	35, // 28: serverpulse.v1.LogEntry.timestamp:type_name -> google.protobuf.Timestamp
+	7,  // 29: serverpulse.v1.LogEntry.stream:type_name -> serverpulse.v1.LogStream
+	33, // 30: serverpulse.v1.StreamContainerLogsResponse.entries:type_name -> serverpulse.v1.LogEntry
+	8,  // 31: serverpulse.v1.PulseService.GetAgentInfo:input_type -> serverpulse.v1.GetAgentInfoRequest
+	11, // 32: serverpulse.v1.PulseService.ListNodes:input_type -> serverpulse.v1.ListNodesRequest
+	14, // 33: serverpulse.v1.PulseService.GetCluster:input_type -> serverpulse.v1.GetClusterRequest
+	16, // 34: serverpulse.v1.PulseService.WatchCluster:input_type -> serverpulse.v1.WatchClusterRequest
+	30, // 35: serverpulse.v1.PulseService.ContainerAction:input_type -> serverpulse.v1.ContainerActionRequest
+	32, // 36: serverpulse.v1.PulseService.StreamContainerLogs:input_type -> serverpulse.v1.StreamContainerLogsRequest
+	28, // 37: serverpulse.v1.PulseService.TriggerHeal:input_type -> serverpulse.v1.TriggerHealRequest
+	9,  // 38: serverpulse.v1.PulseService.GetAgentInfo:output_type -> serverpulse.v1.GetAgentInfoResponse
+	13, // 39: serverpulse.v1.PulseService.ListNodes:output_type -> serverpulse.v1.ListNodesResponse
+	15, // 40: serverpulse.v1.PulseService.GetCluster:output_type -> serverpulse.v1.GetClusterResponse
+	17, // 41: serverpulse.v1.PulseService.WatchCluster:output_type -> serverpulse.v1.WatchClusterResponse
+	31, // 42: serverpulse.v1.PulseService.ContainerAction:output_type -> serverpulse.v1.ContainerActionResponse
+	34, // 43: serverpulse.v1.PulseService.StreamContainerLogs:output_type -> serverpulse.v1.StreamContainerLogsResponse
+	29, // 44: serverpulse.v1.PulseService.TriggerHeal:output_type -> serverpulse.v1.TriggerHealResponse
+	38, // [38:45] is the sub-list for method output_type
+	31, // [31:38] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_serverpulse_v1_pulse_proto_init() }
@@ -2461,6 +2769,7 @@ func file_serverpulse_v1_pulse_proto_init() {
 	if File_serverpulse_v1_pulse_proto != nil {
 		return
 	}
+	file_serverpulse_v1_pulse_proto_msgTypes[11].OneofWrappers = []any{}
 	file_serverpulse_v1_pulse_proto_msgTypes[13].OneofWrappers = []any{}
 	file_serverpulse_v1_pulse_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
@@ -2468,8 +2777,8 @@ func file_serverpulse_v1_pulse_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_serverpulse_v1_pulse_proto_rawDesc), len(file_serverpulse_v1_pulse_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   24,
+			NumEnums:      8,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
