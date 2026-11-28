@@ -2,20 +2,26 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
+	"github.com/Secret-Forest-Production/serverpulse/internal/client"
 	"github.com/Secret-Forest-Production/serverpulse/internal/exitcode"
 )
 
 func newRemoteHealCmd(configPath *string) *cobra.Command {
-	var dryRun bool
+	var (
+		dryRun  bool
+		output  string
+		timeout time.Duration
+	)
 	cmd := &cobra.Command{
 		Use:     "heal <node>",
 		Short:   "Trigger manual health check & remediation on a remote node",
@@ -23,22 +29,33 @@ func newRemoteHealCmd(configPath *string) *cobra.Command {
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID := args[0]
-			cfg, err := loadCLIConfig(*configPath)
-			if err != nil {
-				return exitcode.Wrap(exitcode.Usage, err)
+
+			dir, results, err := buildDirectory(cmd, *configPath, timeout)
+			if err != nil && len(results) == 0 {
+				return err
 			}
-			conn, err := dialMaster(cmd.Context(), cfg)
+
+			ep, _, ok := findNode(results, nodeID)
+			if !ok {
+				return exitcode.Wrap(exitcode.NotFound, fmt.Errorf("node %q not found", nodeID))
+			}
+			epName := strings.TrimSuffix(ep, " (direct)")
+			target, err := dir.target(epName)
+			if err != nil {
+				return exitcode.Wrap(exitcode.Unreachable, err)
+			}
+
+			conn, c, err := client.Dial(target)
 			if err != nil {
 				return exitcode.Wrap(exitcode.Unreachable, err)
 			}
 			defer conn.Close()
-			client := pulsev1.NewPulseServiceClient(conn)
 
 			reqID := newRequestID()
-			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 
-			resp, err := client.TriggerHeal(ctx, &pulsev1.TriggerHealRequest{
+			resp, err := c.TriggerHeal(ctx, &pulsev1.TriggerHealRequest{
 				NodeId:    nodeID,
 				DryRun:    dryRun,
 				RequestId: reqID,
@@ -47,7 +64,7 @@ func newRemoteHealCmd(configPath *string) *cobra.Command {
 				st, _ := status.FromError(err)
 				switch st.Code() {
 				case codes.PermissionDenied:
-					return exitcode.Wrap(exitcode.PermDenied, err)
+					return exitcode.Wrap(exitcode.Denied, err)
 				case codes.NotFound:
 					return exitcode.Wrap(exitcode.NotFound, err)
 				case codes.Unavailable, codes.DeadlineExceeded:
@@ -58,14 +75,19 @@ func newRemoteHealCmd(configPath *string) *cobra.Command {
 				return err
 			}
 
+			if output == "json" {
+				b, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(resp)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), string(b))
+				return nil
+			}
+
 			s := resp.GetStatus()
 			if s == nil {
 				fmt.Fprintln(cmd.OutOrStdout(), "heal completed (no status returned)")
 				return nil
-			}
-
-			if isJSONOutput(cmd) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(resp)
 			}
 
 			w := cmd.OutOrStdout()
@@ -87,11 +109,13 @@ func newRemoteHealCmd(configPath *string) *cobra.Command {
 
 			if s.GetState() == pulsev1.HealState_HEAL_STATE_LATCHED_FAULT {
 				fmt.Fprintln(cmd.ErrOrStderr(), "\n⚠ Node is LATCHED_FAULT. Fix hardware then run 'heal' again.")
-				return exitcode.Wrap(exitcode.StorageError, fmt.Errorf("node %s: LATCHED_FAULT", nodeID))
+				return exitcode.Wrap(exitcode.Storage, fmt.Errorf("node %s: LATCHED_FAULT", nodeID))
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "diagnose only; do not execute mount or docker restart")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "output format: json")
+	cmd.Flags().DurationVar(&timeout, "timeout", 60*time.Second, "command timeout")
 	return cmd
 }

@@ -59,7 +59,6 @@ Requires root or appropriate permissions to run mount and systemctl.`,
 
 			probe := env.newProbe()
 			store := env.newStore(cfg)
-			defer store.Close()
 
 			eng := healthcheck.New(cfg.HealthCheck, probe, store.Recheck, nil,
 				slog.Default().With("component", "healthcheck"))
@@ -89,7 +88,7 @@ Requires root or appropriate permissions to run mount and systemctl.`,
 
 			if result.Status.GetState() == pulsev1.HealState_HEAL_STATE_LATCHED_FAULT {
 				fmt.Fprintln(cmd.ErrOrStderr(), "\n⚠ Engine is LATCHED. Fix hardware, then run 'agent heal' again.")
-				return exitcode.Wrap(exitcode.StorageError, fmt.Errorf("LATCHED_FAULT"))
+				return exitcode.Wrap(exitcode.Storage, fmt.Errorf("LATCHED_FAULT"))
 			}
 			return nil
 		},

@@ -186,12 +186,11 @@ func (s *Server) TriggerHeal(ctx context.Context, req *pulsev1.TriggerHealReques
 }
 
 func (s *Server) proxyTriggerHeal(ctx context.Context, req *pulsev1.TriggerHealRequest) (*pulsev1.TriggerHealResponse, error) {
-	conn, err := s.opts.Router.DialNode(ctx, req.GetNodeId())
-	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "cannot reach node %s: %v", req.GetNodeId(), err)
+	c, ok := s.opts.Router.Route(req.GetNodeId())
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "unknown node %q", req.GetNodeId())
 	}
-	defer conn.Close()
-	return pulsev1.NewPulseServiceClient(conn).TriggerHeal(ctx, req)
+	return c.TriggerHeal(ctx, req)
 }
 
 func clampInterval(ms uint32, def time.Duration) time.Duration {

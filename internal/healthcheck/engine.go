@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	pulsev1 "github.com/Secret-Forest-Production/serverpulse/gen/serverpulse/v1"
@@ -36,6 +37,7 @@ type Engine struct {
 	lastAction    string
 	hardwareFault bool
 
+	running   atomic.Bool
 	triggerCh chan healTrigger
 }
 
@@ -87,6 +89,8 @@ func (e *Engine) Run(ctx context.Context) {
 	if !e.cfg.Enabled {
 		return
 	}
+	e.running.Store(true)
+	defer e.running.Store(false)
 
 	log := e.audit.With("component", "healthcheck")
 	log.Info("healthcheck engine started",
@@ -130,6 +134,10 @@ func (e *Engine) TriggerHeal(ctx context.Context, dryRun bool, requestID string)
 	e.attempts = 0
 	e.hardwareFault = false
 	e.mu.Unlock()
+
+	if !e.running.Load() {
+		return e.runCycle(ctx, dryRun, requestID, e.audit.With("component", "healthcheck"))
+	}
 
 	select {
 	case e.triggerCh <- trig:
@@ -385,12 +393,4 @@ func (e *Engine) buildProto() *pulsev1.HealthCheckStatus {
 }
 
 func joinActions(actions []string) string {
-	if len(actions) == 0 {
-		return ""
-	}
-	out := actions[0]
-	for _, a := range actions[1:] {
-		out += "; " + a
-	}
-	return out
-}
+	if len(acti
