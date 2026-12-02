@@ -73,9 +73,10 @@ type nodeEntry struct {
 
 type Model struct {
 	opts   Options
-	states map[string]client.StateEvent // keyed by endpoint, including direct watchers ("home→stb-2")
-	nodes  map[string]*nodeEntry
-	direct map[string]bool // endpoints currently in direct mode (master down)
+	states  map[string]client.StateEvent // keyed by endpoint, including direct watchers ("home→stb-2")
+	nodes   map[string]*nodeEntry
+	direct  map[string]bool // endpoints currently in direct mode (master down)
+	history map[string]*nodeHistory
 
 	selected  string // node_id
 	focus     panel
@@ -111,9 +112,10 @@ func New(opts Options) *Model {
 	}
 	return &Model{
 		opts:   opts,
-		states: map[string]client.StateEvent{},
-		nodes:  map[string]*nodeEntry{},
-		direct: map[string]bool{},
+		states:  map[string]client.StateEvent{},
+		nodes:   map[string]*nodeEntry{},
+		direct:  map[string]bool{},
+		history: map[string]*nodeHistory{},
 		focus:  panelContainers,
 		width:  100,
 		height: 30,
@@ -163,6 +165,32 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) recordHistory(n *pulsev1.NodeSnapshot) {
+	sys := n.GetSystem()
+	if sys == nil {
+		return
+	}
+	var sampledAt time.Time
+	if ls := n.GetLastSeen(); ls != nil {
+		sampledAt = ls.AsTime()
+	}
+	h := m.history[n.GetNodeId()]
+	if h == nil {
+		h = &nodeHistory{}
+		m.history[n.GetNodeId()] = h
+	}
+	if !sampledAt.IsZero() && sampledAt.Equal(h.lastSampled) {
+		return
+	}
+	h.lastSampled = sampledAt
+	h.cpu.push(sys.GetCpuPercent())
+	var totalNet uint64
+	for _, netIf := range sys.GetNet() {
+		totalNet += netIf.GetRxBytesPerSec() + netIf.GetTxBytesPerSec()
+	}
+	h.net.push(float64(totalNet))
+}
+
 func (m *Model) apply(ev any) {
 	switch ev := ev.(type) {
 	case client.StateEvent:
@@ -175,6 +203,7 @@ func (m *Model) apply(ev any) {
 		// master relayed last, and the master's replaces it again on return.
 		for _, n := range ev.Snapshot.GetNodes() {
 			m.nodes[n.GetNodeId()] = &nodeEntry{snap: n, endpoint: ev.Endpoint, received: ev.ReceivedAt}
+			m.recordHistory(n)
 		}
 		if m.selected == "" {
 			if order := m.nodeOrder(); len(order) > 0 {

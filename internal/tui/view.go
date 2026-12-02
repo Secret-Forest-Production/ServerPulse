@@ -308,8 +308,12 @@ func (m *Model) resourceLines(e *nodeEntry, w int) []string {
 		return fit(label, labelW) + gauge(barW, pct) + suffix
 	}
 
-	lines = append(lines, row("CPU", sys.GetCpuPercent(),
-		fmt.Sprintf("load %.2f %.2f %.2f", sys.GetLoad1(), sys.GetLoad5(), sys.GetLoad15())))
+	hist := m.history[e.snap.GetNodeId()]
+	cpuDetail := fmt.Sprintf("load %.2f %.2f %.2f", sys.GetLoad1(), sys.GetLoad5(), sys.GetLoad15())
+	if wide && hist != nil && hist.cpu.len > 1 {
+		cpuDetail += "  " + sparkline(hist.cpu.values(), 100, 12)
+	}
+	lines = append(lines, row("CPU", sys.GetCpuPercent(), cpuDetail))
 	lines = append(lines, row("RAM", sys.GetMemPercent(),
 		humanBytes(sys.GetMemUsedBytes())+" / "+humanBytes(sys.GetMemTotalBytes())))
 	if total := sys.GetSwapTotalBytes(); total > 0 {
@@ -320,10 +324,14 @@ func (m *Model) resourceLines(e *nodeEntry, w int) []string {
 		lines = append(lines, row(d.GetMountpoint(), d.GetUsedPercent(),
 			humanBytes(d.GetUsedBytes())+" / "+humanBytes(d.GetTotalBytes())))
 	}
-	for _, n := range sys.GetNet() {
-		lines = append(lines, fit("NET", labelW)+fit(n.GetName(), 12)+
-			fg(colGreen).Render("↓ ")+fit(humanRate(n.GetRxBytesPerSec()), 10)+
-			fg(colBlue).Render("↑ ")+humanRate(n.GetTxBytesPerSec()))
+	for i, n := range sys.GetNet() {
+		netLine := fit("NET", labelW) + fit(n.GetName(), 12) +
+			fg(colGreen).Render("↓ ") + fit(humanRate(n.GetRxBytesPerSec()), 10) +
+			fg(colBlue).Render("↑ ") + humanRate(n.GetTxBytesPerSec())
+		if i == 0 && wide && hist != nil && hist.net.len > 1 {
+			netLine += "  " + styleFaint.Render(sparkline(hist.net.values(), 0, 12))
+		}
+		lines = append(lines, fit(netLine, w))
 	}
 	return append(lines, storageLines(e.snap.GetStorage(), labelW, wide)...)
 }

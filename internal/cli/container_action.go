@@ -113,9 +113,10 @@ func newActionCmd(configPath *string, action pulsev1.ContainerActionType) *cobra
 	name := actionVerb(action)
 
 	cmd := &cobra.Command{
-		Use:   name + " <node>/<container>",
-		Short: capitalize(name) + " a container",
-		Args:  cobra.ExactArgs(1),
+		Use:               name + " <node>/<container>",
+		Short:             capitalize(name) + " a container",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNodeContainer(configPath),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID, containerRef, err := parseNodeContainer(args[0])
 			if err != nil {

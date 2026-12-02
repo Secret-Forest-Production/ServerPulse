@@ -23,10 +23,11 @@ func newRemoteHealCmd(configPath *string) *cobra.Command {
 		timeout time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:     "heal <node>",
-		Short:   "Trigger manual health check & remediation on a remote node",
-		Example: "  serverpulse heal stb-2\n  serverpulse heal stb-2 --dry-run",
-		Args:    cobra.ExactArgs(1),
+		Use:               "heal <node>",
+		Short:             "Trigger manual health check & remediation on a remote node",
+		Example:           "  serverpulse heal stb-2\n  serverpulse heal stb-2 --dry-run",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNodeIDs(configPath),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID := args[0]
 

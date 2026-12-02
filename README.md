@@ -7,7 +7,7 @@ ServerPulse adalah dashboard terminal ringan (ala `btop` / `k9s`) untuk infrastr
 ```text
 ServerPulse  ● home connected  ● vps connected                                     22:30:00
 ╭Nodes───────────────╮╭STB 1 · ubuntu 22.04 arm64 · up 1d 8h · 50°C─────────────────────╮
-│▶● 1 STB 1          ││CPU     █░░░░░░░░░░░░░░░░░░░░░░░   1.4%  load 0.22 0.21 0.24      │
+│▶● 1 STB 1         ││CPU     █░░░░░░░░░░░░░░░░░░░░░░░   1.4%  load 0.22 0.21 0.24 ▁▂▁│
 │   cpu  1%  mem 56% ││RAM     ███████████████░░░░░░░░░░  55.8%  1004M / 1.8G            │
 │ ● 2 STB 2          ││/       ███████████████████████░░  76.7%  5.0G / 6.5G             │
 │ ● 3 STB 3          │╰──────────────────────────────────────────────────────────────────╯
@@ -29,24 +29,26 @@ ServerPulse  ● home connected  ● vps connected                              
 4. [Instalasi Cepat](#instalasi-cepat)
 5. [Memakai Dashboard](#memakai-dashboard)
 6. [Contekan Perintah](#contekan-perintah)
-7. [Rilis & Upgrade](#rilis--upgrade)
-8. [Lokasi File](#lokasi-file)
-9. [Troubleshooting](#troubleshooting)
-10. [Keamanan](#keamanan)
-11. [Untuk Developer](#untuk-developer)
-12. [Roadmap](#roadmap)
+7. [Shell Completion](#shell-completion)
+8. [Rilis & Upgrade](#rilis--upgrade)
+9. [Penyimpanan Data](#penyimpanan-data)
+10. [Lokasi File](#lokasi-file)
+11. [Troubleshooting](#troubleshooting)
+12. [Keamanan](#keamanan)
+13. [Untuk Developer](#untuk-developer)
+14. [Roadmap](#roadmap)
 
 ---
 
 ## Fitur
 
-**Sudah tersedia**
-
-- 📊 **Metrik real-time** tiap node: CPU (total & per core), load, RAM, swap, semua disk, kecepatan jaringan, uptime, dan suhu SoC.
+- 📊 **Metrik real-time** tiap node: CPU (total & per core), load, RAM, swap, semua disk, kecepatan jaringan, uptime, dan suhu SoC — dilengkapi **sparkline** tren CPU & network 60 sampel terakhir.
 - 🐳 **Daftar container Docker**: status, health (`healthy` / `unhealthy`), image, dan port. Bisa difilter dan diurutkan.
 - ▶️ **Start / stop / restart container** langsung dari dashboard, dengan konfirmasi. Semua aksi tercatat di log audit server.
 - 📜 **Log container real-time** (`l` di dashboard): follow, cari, filter stderr, termasuk container di worker lewat master.
-- 💾 **Penyimpanan data yang ramah eMMC**: audit dan log agent bisa dipindah ke HDD/SSD USB, dibatasi ukurannya, dan tidak pernah jatuh ke eMMC saat drive tidak ter-mount.
+- 🔍 **Perintah inspeksi CLI** (`ps`, `nodes`, `storage`, `logs`, `doctor`, `agent check`) untuk debugging cepat tanpa membuka dashboard.
+- 💾 **Penyimpanan data yang ramah eMMC**: audit dan log agent bisa dipindah ke HDD/SSD USB, dibatasi ukurannya, dan tidak pernah jatuh ke eMMC saat drive tidak ter-mount. Tools `storage prune` & `storage migrate` untuk perawatan rutin.
+- 🛠️ **Auto-Heal & Hardware Disk Guard**: agent mendeteksi dan memulihkan otomatis drive USB yang terlepas saat boot (mount → restart Docker), dengan circuit breaker `LATCHED_FAULT` untuk situasi kritis.
 - 🖥️ **Satu dashboard untuk semua node**, dengan status ● online / ◐ stale / ○ offline.
 - 🔁 **Tahan gangguan**:
   - Koneksi yang putus tersambung lagi sendiri.
@@ -54,8 +56,7 @@ ServerPulse  ● home connected  ● vps connected                              
 - 📱 **Bisa dipakai dari HP**: tampilan menyesuaikan lebar layar, sampai 40 kolom.
 - ⚙️ **Instalasi satu perintah**: binary memasang dirinya sendiri, termasuk user, config, dan service systemd.
 - 🔒 **Aman**: hanya bisa diakses lewat Tailscale, memakai token, dan token disimpan dalam bentuk hash.
-
-**Segera hadir** (lihat [Roadmap](#roadmap)): grafik riwayat singkat, perintah `logs` / `ps` / `doctor`.
+- 💡 **Shell completion**: dukungan tab-complete untuk bash, zsh, fish, dan PowerShell — nama node dan format `node/container` terisi otomatis dari cache lokal.
 
 ---
 
@@ -64,13 +65,13 @@ ServerPulse  ● home connected  ● vps connected                              
 ```text
           Laptop / HP (via SSH)
           ┌──────────────────┐
-          │   serverpulse    │  ← dashboard
+          │   serverpulse   │  ← dashboard
           └───┬──────────┬───┘
               │          │        semua lewat Tailscale (terenkripsi)
               ▼          ▼
      ┌──────────────┐  ┌──────────────┐
-     │ STB 1        │  │ VPS          │
-     │ (master)     │  │ (worker)     │
+     │ STB 1       │  │ VPS          │
+     │ (master)    │  │ (worker)     │
      └──┬────────┬──┘  └──────────────┘
         │        │  master mengumpulkan data dari worker
         ▼        ▼
@@ -265,6 +266,12 @@ Di dalam log viewer:
 | --- | --- |
 | `serverpulse` | Buka dashboard |
 | `serverpulse status` | Ringkasan semua node, sekali tampil (`-o json` untuk script) |
+| `serverpulse nodes` | Daftar node dan status koneksi |
+| `serverpulse ps NODE [--all]` | Daftar container di node tertentu |
+| `serverpulse logs NODE/CONTAINER` | Stream log container (`--follow`, `--tail`, `--since`) |
+| `serverpulse start\|stop\|restart NODE/CONTAINER` | Aksi container dari CLI (bukan TUI) |
+| `serverpulse doctor` | Periksa reachability, latensi, auth scope, dan versi semua node |
+| `serverpulse heal NODE` | Picu heal manual di node tertentu (bisa di-proxy Master → Worker) |
 | `serverpulse config init` | Buat config baru (tanya alamat dan token, lalu tes koneksi) |
 | `serverpulse config add NAMA=HOST[:PORT]` | Tambah endpoint (koneksi dites dulu; port default 7443) |
 | `serverpulse config remove NAMA` | Hapus endpoint |
@@ -272,6 +279,7 @@ Di dalam log viewer:
 | `serverpulse config validate` | Cek apakah config valid |
 | `serverpulse config path` | Lihat file config mana yang dipakai |
 | `serverpulse version` | Versi CLI dan versi agent di setiap node (`--local` = versi CLI saja) |
+| `serverpulse completion bash\|zsh\|fish\|powershell` | Cetak skrip shell completion (lihat bagian [Shell Completion](#shell-completion)) |
 
 ### Di server: agent
 
@@ -287,6 +295,10 @@ Di dalam log viewer:
 | `serverpulse agent token new --name X --scope read\|admin` | Buat token akses baru |
 | `sudo serverpulse agent storage init --path DIR` | Pindahkan data agent ke DIR (mis. HDD USB), lalu restart |
 | `sudo serverpulse agent storage status` | Lokasi, pemakaian, kuota, dan state penyimpanan |
+| `sudo serverpulse agent storage prune [--category C] [--older-than 30d] [--dry-run]` | Bersihkan file log rotasi lama |
+| `sudo serverpulse agent storage migrate --from DIR --to DIR [--dry-run]` | Pindahkan isi data_dir ke lokasi baru |
+| `sudo serverpulse agent heal [--dry-run] [-o json]` | Picu remediasi disk secara manual di node ini |
+| `sudo serverpulse agent check` | Cek lokal: config, Tailscale, Docker socket, storage, suhu |
 | `sudo -u serverpulse serverpulse agent config validate` | Cek config agent |
 | `systemctl status serverpulse-agent` | Status service |
 | `journalctl -u serverpulse-agent -f` | Lihat log agent |
@@ -303,6 +315,30 @@ Di dalam log viewer:
 | `5` | Node / container tidak ditemukan |
 | `6` | Tidak diizinkan (scope token kurang) |
 | `7` | Penyimpanan bermasalah (drive tidak ter-mount, tidak bisa ditulis) |
+
+---
+
+## Shell Completion
+
+Aktifkan tab-complete nama node dan format `node/container` di shell-mu:
+
+```bash
+# Bash (~/.bashrc)
+source <(serverpulse completion bash)
+
+# Zsh (~/.zshrc)
+source <(serverpulse completion zsh)
+
+# Fish (~/.config/fish/config.fish)
+serverpulse completion fish | source
+```
+
+```powershell
+# PowerShell (profile.ps1)
+serverpulse completion powershell | Out-String | Invoke-Expression
+```
+
+Setelah diaktifkan, perintah seperti `serverpulse ps <TAB>`, `serverpulse logs <TAB>`, dan `serverpulse restart <TAB>` akan menampilkan saran dari cache node lokal — tanpa membuka koneksi ke server.
 
 ---
 
@@ -401,6 +437,20 @@ Perintah itu:
 4. me-restart agent.
 
 Data lama di `/var/lib/serverpulse` tidak dipindahkan. Perintah itu mencetak cara menyalinnya kalau ada.
+
+### Membersihkan dan memindahkan data
+
+```bash
+# Hapus file log rotasi yang lebih tua dari 30 hari (dry-run dulu)
+sudo serverpulse agent storage prune --older-than 30d --dry-run
+sudo serverpulse agent storage prune --older-than 30d
+
+# Pindahkan seluruh data ke drive baru (misalnya SSD baru)
+sudo serverpulse agent storage migrate --from /mnt/hdd/serverpulse --to /mnt/ssd/serverpulse --dry-run
+sudo serverpulse agent storage migrate --from /mnt/hdd/serverpulse --to /mnt/ssd/serverpulse
+```
+
+`prune` menghapus file log rotasi lama; file aktif dan kategori `state` tidak pernah disentuh. `migrate` menyalin data dengan verifikasi SHA-256 dan menolak jika agent masih aktif menulis ke direktori tersebut.
 
 **Kalau drive tidak ter-mount** (dicabut, gagal mount saat boot), agent tetap jalan normal: monitoring, aksi, dan log container tetap bisa dipakai. Agent **tidak menulis apa pun** ke folder mount yang kosong di eMMC. Data ditahan di RAM (maks 8 MB) dan ditulis begitu drive kembali. Agent mengecek ulang tiap 30 detik; `sudo systemctl kill -s HUP serverpulse-agent` memaksa cek sekarang. Di dashboard, node itu ditandai ⚠ merah dan baris `STORE` menampilkan `UNAVAILABLE`.
 
@@ -539,4 +589,4 @@ task dev:reset     # buat ulang config & token dev
 | **M1** | Agent, dashboard, instalasi satu perintah | ✅ Selesai |
 | **M2** | Master mengumpulkan data worker, fallback otomatis saat master mati | ✅ Selesai |
 | **M3** | Start / stop / restart container, log viewer real-time, pengaturan lokasi penyimpanan data | ✅ Selesai |
-| **M4** | Grafik riwayat singkat (sparkline), perintah `logs` / `ps` / `doctor`, rilis otomatis | 📋 Rencana |
+| **M4** | Inspeksi CLI (`ps`, `nodes`, `storage`), container lifecycle CLI, diagnostik (`doctor`, `agent check`), Auto-Heal & Hardware Disk Guard, storage tooling (`prune`, `migrate`), shell completion, sparkline history di TUI | ✅ Selesai |

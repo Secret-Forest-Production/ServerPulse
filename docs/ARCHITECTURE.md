@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan **bagaimana file-file saling terhubung**, supaya kamu bisa membaca, mengubah, dan menambah fitur sendiri. Untuk *apa* yang harus dibangun (requirement), lihat [`prd.md`](../prd.md). Dokumen ini fokus ke *bagaimana* kodenya bekerja saat ini.
 
-> Status saat ini: **M1, M2, dan M3 selesai** (aksi container, log container, storage layer). Berikutnya M4.
+> Status saat ini: **M1, M2, M3, dan M4 (Fase 1–5 + Auto-Heal & Hardware Disk Guard) selesai**.
 
 ---
 
@@ -17,7 +17,7 @@ serverpulse/
     ├── cli/        root command cobra (`serverpulse ...`): dashboard, status, version, config
     ├── cliconfig/  baca + validasi config CLI (~/.config/serverpulse/config.yaml)
     ├── client/     koneksi gRPC ke agent + Watcher (stream + reconnect otomatis)
-    ├── tui/        dashboard Bubble Tea v2 (model, view, format, logview)
+    ├── tui/        dashboard Bubble Tea v2 (model, view, format, logview, sparkline)
     ├── termsafe/   buang escape sequence berbahaya dari teks log (hanya warna/SGR yang lolos)
     ├── agent/      command `serverpulse agent ...` + merangkai daemon + installer
     │   └── templates/   agent.yaml & unit systemd (ditanam ke binary via go:embed)
@@ -26,6 +26,7 @@ serverpulse/
     ├── collector/  mengambil metrik OS (gopsutil) & daftar container (Docker)
     ├── logs/       (agent) baca log Docker: demux, potong baris, batch, buffer
     ├── storage/    (agent) data_dir: audit, log file, state; kuota, rotasi, mount guard
+    ├── healthcheck/(agent) auto-heal disk unmount & Docker + circuit breaker LATCHED_FAULT
     ├── server/     implementasi service gRPC PulseService
     ├── auth/       token, scope, interceptor gRPC, rate limit
     ├── config/     baca + validasi agent.yaml
@@ -87,7 +88,8 @@ flowchart LR
 cmd/serverpulse/main.go
   └─ cli.NewRoot()                         internal/cli/root.go
        ├─ (tanpa subcommand) → runDashboard()  internal/cli/dashboard.go  (lihat §8)
-       ├─ status            → getCluster() per endpoint → tabel / -o json   (status.go)
+        ├─ status            → getCluster() per endpoint → tabel / -o json   (status.go)
+       ├─ heal <node>       → TriggerHeal RPC ke node target               (heal_cmd.go, lihat §8h)
        ├─ config init|add|remove|list|validate|path → cliconfig + testEndpoints() (config.go, config_endpoints.go)
        ├─ version [--local]                → versi lokal + versi agent tiap node (version.go, lihat §8f)
        └─ agent.NewCommand()               internal/agent/cmd.go
@@ -98,6 +100,7 @@ cmd/serverpulse/main.go
             ├─ worker add|remove|list          → config.AddWorker… (cluster_cmd.go)
             ├─ cluster join|show-hash          → config.SetClusterTokenHash… (cluster_cmd.go)
             ├─ storage init|status             → storage.Prepare / storage.Inspect (storage_cmd.go, lihat §8g)
+            ├─ heal [--dry-run] [-o json]      → healthcheck.Engine.TriggerHeal (heal_cmd.go, lihat §8h)
             └─ config validate|init            → config.LoadAgent / RenderConfig (template.go)
 ```
 
@@ -300,8 +303,9 @@ Run(ctx)
 
 | File | Isi |
 | --- | --- |
-| `model.go` | State (node terpilih, fokus panel, cursor, filter, sort), `Update` (event, tick 1 dtk, tombol), `status()` (ONLINE→STALE→OFFLINE berdasarkan umur data di sisi CLI), `containers()` (filter + sort) |
-| `view.go` | `render()` memilih layout menurut lebar: **≥ 100** sidebar, **80–99** tab node, **< 80** satu panel per layar (HP). `box()` menggambar panel berukuran tepat w×h. Juga baris `STORE`, tanda ⚠ (agent outdated / storage bermasalah), dan peringatan API di header. |
+| `model.go` | State (node terpilih, fokus panel, cursor, filter, sort, `history` sparkline), `Update` (event, tick 1 dtk, tombol), `status()` (ONLINE→STALE→OFFLINE berdasarkan umur data di sisi CLI), `containers()` (filter + sort) |
+| `view.go` | `render()` memilih layout menurut lebar: **≥ 100** sidebar, **80–99** tab node, **< 80** satu panel per layar (HP). `box()` menggambar panel berukuran tepat w×h. Juga baris `STORE`, sparkline CPU/NET, tanda ⚠ (agent outdated / storage bermasalah), dan peringatan API di header. |
+| `sparkline.go` | `ringBuffer` (60 sampel) & renderer sparkline Unicode (`▁▂▃▄▅▆▇█`) untuk tren CPU (skala tetap 0–100%) dan network (auto-scale) per node, dideduplikasi berdasarkan `LastSeen` |
 | `actions.go` | Tombol `s`/`x`/`r`, konfirmasi y/N, toast hasil (§8d) | |
 | `logview.go` | Log viewer layar penuh (`l` / Enter, §8e) | |
 | `format.go` | Warna (palet ANSI 16 agar cocok di tema gelap/terang), `gauge`, `humanBytes`, `fit` (potong + pad, aman untuk ANSI) |
@@ -457,7 +461,41 @@ Hal yang perlu diingat:
 - Store **tidak boleh logging sambil memegang mutex**: log agent sendiri bisa masuk lagi ke store (`log.output: file`), jadi itu akan deadlock.
 - `agent storage status` memakai `storage.Inspect`: pemeriksaan yang sama tanpa membuat folder, lock, atau menulis apa pun.
 - `agent storage init` mengikuti pola `worker add`: semua efek samping lewat `storageEnv` (turunan `editEnv`), jadi test memakai folder sementara.
+- `agent storage prune` (`storage.Prune`) membersihkan file rotasi lama (mendukung `--category`, `--older-than`, `--dry-run`) dengan tetap mematuhi mount guard, tidak pernah menyentuh file aktif maupun kategori `state`.
+- `agent storage migrate` (`storage.Migrate`) memindahkan data antar direktori (mendukung `--from`, `--to`, `--dry-run`), menolak jika agent masih memegang `.lock`, dan memverifikasi integritas salinan menggunakan SHA-256 sebelum selesai.
 - Worker yang dipulihkan dari `state/workers.pb` selalu dilaporkan `OFFLINE` sampai worker itu menjawab lagi. Jam STB tidak punya RTC, jadi umur data dari file tidak bisa dipercaya setelah reboot.
+
+## 8h. Auto-Heal & Hardware Disk Guard (`internal/healthcheck`)
+
+File: [`internal/healthcheck/engine.go`](../internal/healthcheck/engine.go), [`check.go`](../internal/healthcheck/check.go), [`check_linux.go`](../internal/healthcheck/check_linux.go), [`status.go`](../internal/healthcheck/status.go)
+
+```text
+agent run (agent/run.go)
+  cfg.HealthCheck.Enabled == true
+    ├─ go hcEngine.Run(ctx)         loop pengecekan berkala (interval, startup_delay)
+    ├─ collector.HealthCheck = hcEngine.Status → NodeSnapshot.health_check
+    └─ server.Options.Healer = hcEngine        → RPC TriggerHeal (scope: admin)
+
+State Machine:
+  HEALTHY ──(unmount / docker inactive)──► DEGRADED
+     ▲                                        │
+     │ (mount + store.Recheck +               ├─ Hardware fault (ENODEV/EIO/ro) ──► LATCHED_FAULT
+     │  docker restart + Refresh OK)          ├─ attempts >= max_attempts ────────► LATCHED_FAULT
+     └────────────────────────────────────────┘
+  LATCHED_FAULT ──(manual heal: `agent heal` / RPC `TriggerHeal`)──► reset attempts & probe ulang
+```
+
+Hal yang perlu diingat:
+
+- **Anti-Flapping:** Counter `attempts` hanya di-reset ke `0` apabila engine bertahan `HEALTHY` terus-menerus selama `healthy_reset_after` (default `5m`).
+- **Mode Pasif saat `LATCHED_FAULT`:** Engine menghentikan eksekusi `mount` dan `systemctl restart`, tetapi goroutine tetap berjalan untuk mempublikasikan `HealthCheckStatus` ke `NodeSnapshot`.
+- **Cross-Platform Dev:** `LinuxProbe` menggunakan build tag `//go:build linux` (`check_linux.go`), sedangkan `check_other.go` (`//go:build !linux`) menyediakan stub no-op agar `go test ./...` dan kompilasi di Windows tetap berjalan.
+- **Manual Heal:** Dapat dijalankan lokal (`sudo serverpulse agent heal [--dry-run] [-o json]`) maupun jarak jauh via gRPC (`serverpulse heal <node> [--dry-run]`, mendukung proxy Master → Worker).
+
+## 8i. Shell Completion (`internal/cli/completion.go`)
+
+- `serverpulse completion bash|zsh|fish|powershell` menghasilkan skrip autocomplete Cobra untuk masing-masing shell.
+- Subcommand yang menerima nama node (`ps`, `storage`, `heal`) dan format `<node>/<container>` (`start`, `stop`, `restart`, `logs`) menggunakan `ValidArgsFunction` (`completeNodeIDs` dan `completeNodeContainer`) yang membaca daftar node secara lokal dari `nodecache` (`MasterNodeID` + `Nodes`) serta daftar fallback di konfigurasi CLI tanpa perlu membuka koneksi jaringan saat tab-complete.
 
 ## 9. Proto & Kode Generate
 

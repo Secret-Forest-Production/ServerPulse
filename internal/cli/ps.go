@@ -32,9 +32,10 @@ func newPsCmd(configPath *string) *cobra.Command {
 		timeout time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "ps <node>",
-		Short: "List containers on a node",
-		Args:  cobra.ExactArgs(1),
+		Use:               "ps <node>",
+		Short:             "List containers on a node",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNodeIDs(configPath),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID := args[0]
 			l, err := loadConfig(cmd, *configPath)

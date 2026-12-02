@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -109,7 +110,99 @@ anything. Exits with code 7 when the storage is unavailable or broken.`,
 	}
 	status.Flags().StringVarP(&output, "output", "o", "table", "output format: table or json")
 
-	cmd.AddCommand(initCmd, status)
+	var pruneCat, pruneOlder, pruneOut string
+	var pruneDry bool
+	pruneCmd := &cobra.Command{
+		Use:     "prune",
+		Short:   "Remove old rotated storage files",
+		Example: "  sudo serverpulse agent storage prune --older-than 7d\n  sudo serverpulse agent storage prune --category logs --dry-run",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := loadForRead(cfgPath)
+			if err != nil {
+				return err
+			}
+			var older time.Duration
+			if pruneOlder != "" {
+				d, err := config.ParseDuration(pruneOlder)
+				if err != nil {
+					return exitcode.Wrap(exitcode.Usage, fmt.Errorf("--older-than: %w", err))
+				}
+				older = d
+			}
+			dataDir := os.Getenv("SERVERPULSE_DATA_DIR")
+			res, err := storage.Prune(storage.PruneOptions{
+				Config:    storage.FromConfig(cfg.Storage, cfg.NodeID, dataDir),
+				Category:  pruneCat,
+				OlderThan: older,
+				DryRun:    pruneDry,
+				Now:       env.now,
+			})
+			if err != nil {
+				return exitcode.Wrap(exitcode.Storage, err)
+			}
+			out := cmd.OutOrStdout()
+			switch pruneOut {
+			case "json":
+				return json.NewEncoder(out).Encode(res)
+			case "", "table":
+				if len(res.Files) == 0 {
+					fmt.Fprintln(out, "nothing to prune")
+					return nil
+				}
+				verb := "Removed"
+				if res.DryRun {
+					verb = "Would remove"
+				}
+				for _, f := range res.Files {
+					fmt.Fprintf(out, "%s\t%d B\t%s\n", f.Category, f.Size, f.Path)
+				}
+				fmt.Fprintf(out, "%s %d file(s), %d bytes\n", verb, len(res.Files), res.TotalBytes)
+				return nil
+			default:
+				return exitcode.Wrap(exitcode.Usage, fmt.Errorf("unknown output %q (table or json)", pruneOut))
+			}
+		},
+	}
+	pruneCmd.Flags().StringVar(&pruneCat, "category", "", "category to prune (audit, logs, history)")
+	pruneCmd.Flags().StringVar(&pruneOlder, "older-than", "", "only remove rotated files older than this duration (e.g. 7d, 24h)")
+	pruneCmd.Flags().BoolVar(&pruneDry, "dry-run", false, "show what would be removed without deleting files")
+	pruneCmd.Flags().StringVarP(&pruneOut, "output", "o", "table", "output format: table or json")
+
+	var migrateTo string
+	migrateCmd := &cobra.Command{
+		Use:     "migrate --to DIR",
+		Short:   "Copy existing storage data to a new directory and verify checksums",
+		Example: "  sudo serverpulse agent storage migrate --to /mnt/hdd/serverpulse",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if migrateTo == "" {
+				return exitcode.Wrap(exitcode.Usage, errors.New("--to is required, e.g. --to /mnt/hdd/serverpulse"))
+			}
+			cfg, err := loadForRead(cfgPath)
+			if err != nil {
+				return err
+			}
+			fromDir := cfg.Storage.DataDir
+			if envDir := os.Getenv("SERVERPULSE_DATA_DIR"); envDir != "" {
+				fromDir = envDir
+			}
+			res, err := storage.Migrate(storage.MigrateOptions{FromDir: fromDir, ToDir: migrateTo})
+			if err != nil {
+				return exitcode.Wrap(exitcode.Storage, err)
+			}
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "Copied %d file(s) (%d bytes) from %s to %s (SHA-256 verified).\n",
+				res.FilesCopied, res.BytesCopied, res.FromDir, res.ToDir)
+			fmt.Fprintf(out, "\nNext steps:\n")
+			fmt.Fprintf(out, "  1. sudo serverpulse agent storage init --path %s\n", res.ToDir)
+			fmt.Fprintf(out, "     (or update storage.data_dir in %s and restart serverpulse-agent)\n", cfgPath)
+			return nil
+		},
+	}
+	migrateCmd.Flags().StringVar(&migrateTo, "to", "", "destination directory for storage data")
+
+	cmd.AddCommand(initCmd, status, pruneCmd, migrateCmd)
 	return cmd
 }
 

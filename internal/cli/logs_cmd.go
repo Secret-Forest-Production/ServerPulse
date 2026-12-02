@@ -65,9 +65,10 @@ func newLogsCmd(configPath *string) *cobra.Command {
 		timeout    time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "logs <node>/<container>",
-		Short: "Print container logs",
-		Args:  cobra.ExactArgs(1),
+		Use:               "logs <node>/<container>",
+		Short:             "Print container logs",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeNodeContainer(configPath),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			nodeID, containerRef, err := parseNodeContainer(args[0])
 			if err != nil {

@@ -32,9 +32,10 @@ func newStorageCmd(configPath *string) *cobra.Command {
 		timeout time.Duration
 	)
 	cmd := &cobra.Command{
-		Use:   "storage [<node>]",
-		Short: "Show agent storage status (data dir, quota, free space, state)",
-		Args:  cobra.MaximumNArgs(1),
+		Use:               "storage [<node>]",
+		Short:             "Show agent storage status (data dir, quota, free space, state)",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeNodeIDs(configPath),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var filterNode string
 			if len(args) > 0 {

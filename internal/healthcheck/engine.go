@@ -229,16 +229,17 @@ func (e *Engine) runCycle(ctx context.Context, dryRun bool, requestID string, lo
 			continue
 		}
 
-		allHealthy = false
 		if firstIssue == "" {
 			firstIssue = "disk not mounted: " + mt.Path
 		}
 
 		if hardwareFault {
+			allHealthy = false
 			continue
 		}
 
 		if dryRun {
+			allHealthy = false
 			actions = append(actions, "[dry-run] would mount: "+mt.Path)
 			continue
 		}
@@ -255,6 +256,7 @@ func (e *Engine) runCycle(ctx context.Context, dryRun bool, requestID string, lo
 		cancel2()
 
 		if mountErr != nil {
+			allHealthy = false
 			log.Warn("mount failed", "path", mt.Path, "err", mountErr, "request_id", requestID)
 			actions = append(actions, "mount "+mt.Path+": FAILED: "+mountErr.Error())
 			continue
@@ -393,4 +395,12 @@ func (e *Engine) buildProto() *pulsev1.HealthCheckStatus {
 }
 
 func joinActions(actions []string) string {
-	if len(acti
+	if len(actions) == 0 {
+		return ""
+	}
+	out := actions[0]
+	for _, a := range actions[1:] {
+		out += "; " + a
+	}
+	return out
+}

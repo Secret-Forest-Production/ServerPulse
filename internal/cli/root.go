@@ -71,7 +71,7 @@ func NewRoot() *cobra.Command {
 	heal := newRemoteHealCmd(&configPath)
 	heal.Flags().StringVar(&configPath, "config", "", "CLI config file")
 
-	root.AddCommand(ver, status, nodes, ps, storage, cache, startCmd, stopCmd, restartCmd, logs, doc, heal, cfgCmd, agent.NewCommand())
+	root.AddCommand(ver, status, nodes, ps, storage, cache, startCmd, stopCmd, restartCmd, logs, doc, heal, newCompletionCmd(), cfgCmd, agent.NewCommand())
 	return root
 }
 
