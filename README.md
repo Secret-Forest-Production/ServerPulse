@@ -104,37 +104,25 @@ Untuk membangun binary dari source, kamu butuh [Go 1.26+](https://go.dev/dl/) da
 
 ## Instalasi Cepat
 
-Contoh di bawah memakai **STB 1 sebagai master**, **STB 2 dan STB 3 sebagai worker**, dan **satu VPS**. Ganti `user@stb-1` dan nama lainnya sesuai perangkatmu. Nama seperti `stb-1` adalah nama Tailscale (MagicDNS); cek dengan `tailscale status`. Kalau MagicDNS mati, pakai IP `100.x.x.x`.
+Contoh di bawah memakai **STB 1 sebagai master**, **STB 2 dan STB 3 sebagai worker**, dan **satu VPS**. Ganti alamat node sesuai perangkatmu. Nama seperti `stb-1` adalah nama Tailscale (MagicDNS); cek dengan `tailscale status`. Kalau MagicDNS mati, pakai IP `100.x.x.x`.
 
-### Langkah 1: Build binary (di laptop)
+> 💡 **Cara termudah (langsung dari GitHub Releases):** cukup jalankan satu perintah di Armbian / VPS tanpa perlu build atau `scp` dari laptop. Kalau ingin build sendiri dari source, buka bagian [Untuk Developer](#untuk-developer).
 
-```powershell
-task build               # untuk laptop      → bin\serverpulse.exe
-task build:linux:arm64   # untuk STB         → bin\serverpulse-linux-arm64
-task build:linux:amd64   # untuk VPS         → bin\serverpulse-linux-amd64
-```
+### Langkah 1: Pasang master (STB 1 - Armbian `arm64`)
 
-### Langkah 2: Pasang master (STB 1)
-
-Kirim binary ke STB 1:
-
-```powershell
-scp bin\serverpulse-linux-arm64 user@stb-1:serverpulse
-```
-
-Lalu di STB 1:
+Di **STB 1**, jalankan installer otomatis (deteksi arsitektur, verifikasi SHA-256, lalu menjalankan `agent install`):
 
 ```bash
-chmod +x serverpulse
-sudo ./serverpulse agent install --node-id stb-1 --mode master
+curl -fsSL https://raw.githubusercontent.com/Secret-Forest-Production/ServerPulse/main/scripts/install.sh | \
+  sudo bash -s -- --agent --node-id stb-1 --mode master
 ```
 
-Installer akan membuat semuanya otomatis, lalu mencetak:
+Installer akan memasang binary ke `/usr/local/bin/serverpulse`, membuat config + unit systemd, menyalakan service, lalu mencetak:
 
 - 🔑 **Token akses** (`spk_…`). **Simpan baik-baik**, misalnya di password manager. Token ini **hanya ditampilkan sekali** dan dipakai laptop untuk masuk.
 - Perintah siap-salin untuk memasang node berikutnya.
 
-### Langkah 3: Tambahkan worker (STB 2 dan STB 3)
+### Langkah 2: Tambahkan worker (STB 2 dan STB 3)
 
 Di **STB 1**, daftarkan worker-nya:
 
@@ -142,34 +130,41 @@ Di **STB 1**, daftarkan worker-nya:
 sudo serverpulse agent worker add stb-2=stb-2:7443
 ```
 
-Perintah ini mencetak **command siap-salin** untuk STB 2. Kirim binary ke STB 2 (`scp` seperti langkah 2), lalu jalankan command yang dicetak tadi di STB 2. Bentuknya kurang lebih:
+Perintah ini mencetak **token hash** & **cluster token hash**. Lalu di **STB 2**, jalankan installer satu baris dengan hash tersebut:
 
 ```bash
-chmod +x serverpulse
-sudo ./serverpulse agent install --node-id stb-2 --mode worker \
+curl -fsSL https://raw.githubusercontent.com/Secret-Forest-Production/ServerPulse/main/scripts/install.sh | \
+  sudo bash -s -- --agent --node-id stb-2 --mode worker \
   --token-name admin --token-scope admin --token-hash <hash> \
-  --cluster-token-hash <hash>
+  --cluster-token-hash <hash> --yes
 ```
 
 Ulangi untuk STB 3 (`worker add stb-3=stb-3:7443`).
 
 > 💡 Kalau worker **sudah terpasang sebelumnya**, cukup jalankan perintah `sudo serverpulse agent cluster join --cluster-token-hash <hash>` yang juga dicetak oleh `worker add`.
 
-### Langkah 4: Pasang VPS (opsional)
+### Langkah 3: Pasang VPS (opsional - `amd64`)
 
-VPS dipasang sebagai worker yang **berdiri sendiri**, tidak didaftarkan ke master. Pakai binary `amd64`, dan isi `--token-hash` dengan hash yang sama seperti di STB, supaya token akses yang sama bisa dipakai:
+VPS dipasang sebagai worker yang **berdiri sendiri**, tidak didaftarkan ke master. Script installer otomatis mendeteksi `amd64`. Isi `--token-hash` dengan hash yang sama seperti di STB, supaya token akses yang sama bisa dipakai:
 
 ```bash
-sudo ./serverpulse agent install --node-id vps --mode worker --token-hash <hash>
+curl -fsSL https://raw.githubusercontent.com/Secret-Forest-Production/ServerPulse/main/scripts/install.sh | \
+  sudo bash -s -- --agent --node-id vps --mode worker --token-hash <hash> --yes
 ```
 
 Hash tokenmu bisa dilihat di STB 1 dengan `sudo grep sha256 /etc/serverpulse/agent.yaml`.
 
-### Langkah 5: Buka dashboard (di laptop)
+### Langkah 4: Pasang CLI & buka dashboard (di laptop)
 
-```powershell
-.\bin\serverpulse.exe config init
-```
+- **Linux / macOS:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Secret-Forest-Production/ServerPulse/main/scripts/install.sh | bash
+  serverpulse config init
+  ```
+- **Windows:** unduh arsip `serverpulse_<versi>_windows_amd64.zip` dari [GitHub Releases](https://github.com/Secret-Forest-Production/ServerPulse/releases/latest) (atau build via `task build`), ekstrak `serverpulse.exe` ke folder di `PATH`, lalu jalankan:
+  ```powershell
+  serverpulse config init
+  ```
 
 Jawab pertanyaannya:
 
@@ -182,12 +177,10 @@ Jawab pertanyaannya:
 Kalau semuanya ✓, buka dashboard:
 
 ```powershell
-.\bin\serverpulse.exe
+serverpulse
 ```
 
 🎉 Selesai. STB 1, 2, 3 (lewat master) dan VPS akan tampil di sidebar.
-
-> 💡 Supaya bisa cukup mengetik `serverpulse` dari folder mana pun, salin `bin\serverpulse.exe` ke folder yang ada di `PATH`.
 
 ### Membuka dashboard langsung dari server (misalnya lewat SSH dari HP)
 
@@ -279,6 +272,7 @@ Di dalam log viewer:
 | `serverpulse config validate` | Cek apakah config valid |
 | `serverpulse config path` | Lihat file config mana yang dipakai |
 | `serverpulse version` | Versi CLI dan versi agent di setiap node (`--local` = versi CLI saja) |
+| `serverpulse upgrade [--check] [--version vX.Y.Z]` | Update binary CLI dari GitHub Releases (`--check` = cek versi saja) |
 | `serverpulse completion bash\|zsh\|fish\|powershell` | Cetak skrip shell completion (lihat bagian [Shell Completion](#shell-completion)) |
 
 ### Di server: agent
@@ -286,6 +280,7 @@ Di dalam log viewer:
 | Perintah | Fungsi |
 | --- | --- |
 | `sudo ./serverpulse agent install` | Pasang atau **update** agent (config lama tetap dipakai) |
+| `sudo serverpulse agent upgrade [--check] [--dry-run]` | Unduh release terbaru dari GitHub, verifikasi SHA-256, dan upgrade agent otomatis |
 | `sudo serverpulse agent uninstall [--purge]` | Copot agent (`--purge` juga menghapus config, data, dan binary) |
 | `sudo serverpulse agent worker add ID=HOST[:PORT]` | (master) Tambah worker |
 | `sudo serverpulse agent worker remove ID` | (master) Hapus worker |
@@ -367,29 +362,48 @@ Versi API (`api v1`) terpisah dari versi aplikasi. Proto hanya boleh *bertambah*
 
 ### Membuat rilis
 
+Rilis ke GitHub Releases berjalan otomatis lewat GitHub Actions + GoReleaser saat tag `v*` di-push:
+
 ```powershell
-# Laptop: setelah semua perubahan di-commit
-git tag v0.2.0
-task build:linux:arm64        # STB
-task build:linux:amd64        # VPS
-task build                    # laptop
+# Setelah semua perubahan di-commit & push ke main
+git tag v0.4.0
+git push origin v0.4.0
+```
+
+GitHub Actions akan menjalankan test, membangun binary untuk `linux/arm64`, `linux/amd64`, `darwin/arm64`, `darwin/amd64`, dan `windows/amd64` beserta `checksums.txt`, lalu mempublikasikannya ke GitHub Releases.
+
+Untuk uji coba build GoReleaser di lokal sebelum push tag:
+
+```powershell
+task release:dry-run
 ```
 
 ### Upgrade node
 
 Urutannya: **worker dulu, lalu master, lalu VPS dan CLI.** Master baru akan meneruskan fitur baru ke worker; kalau worker masih lama, fitur itu gagal di sana.
 
-Upgrade **memakai perintah yang sama dengan instalasi**. Installer otomatis tahu bahwa node sudah terpasang dan **tidak menimpa config-mu**.
-
-```powershell
-# Laptop
-scp bin\serverpulse-linux-arm64 user@stb-3:serverpulse
-```
+**Cara otomatis (dari GitHub Releases):**
 
 ```bash
-# Server
-chmod +x serverpulse
-sudo ./serverpulse agent install --yes
+# Di setiap node server (worker dulu, baru master)
+sudo serverpulse agent upgrade --check   # opsional: cek apakah ada versi baru
+sudo serverpulse agent upgrade           # unduh, verifikasi SHA-256, install & restart service
+```
+
+```powershell
+# Di laptop / workstation (CLI)
+serverpulse upgrade
+```
+
+`agent upgrade` mengunduh release terbaru sesuai arsitektur node, memverifikasi SHA-256 terhadap `checksums.txt`, lalu menjalankan installer binary baru dengan `--yes` sehingga **config `/etc/serverpulse/agent.yaml` tetap dipertahankan**.
+
+**Cara manual (lewat `scp` / script):**
+
+Jika server belum punya binary dengan fitur `upgrade` atau ingin upgrade lewat `scripts/install.sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Secret-Forest-Production/ServerPulse/main/scripts/install.sh | \
+  sudo bash -s -- --agent --yes
 ```
 
 Ulangi untuk setiap node. Setelah selesai, cek dari laptop:

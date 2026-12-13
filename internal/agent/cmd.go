@@ -25,7 +25,7 @@ func NewCommand() *cobra.Command {
 		Use:   "agent",
 		Short: "Run and manage the node agent",
 	}
-	cmd.AddCommand(newRunCmd(), newInstallCmd(), newUninstallCmd(), newTokenCmd(), newConfigCmd(), newCheckCmd(systemCheckEnv()), newWorkerCmd(systemEditEnv()), newClusterCmd(systemEditEnv()), newStorageCmd(systemStorageEnv()), newHealCmd(systemHealEnv()))
+	cmd.AddCommand(newRunCmd(), newInstallCmd(), newUninstallCmd(), newAgentUpgradeCmd(systemAgentUpgradeEnv()), newTokenCmd(), newConfigCmd(), newCheckCmd(systemCheckEnv()), newWorkerCmd(systemEditEnv()), newClusterCmd(systemEditEnv()), newStorageCmd(systemStorageEnv()), newHealCmd(systemHealEnv()))
 	return cmd
 }
 

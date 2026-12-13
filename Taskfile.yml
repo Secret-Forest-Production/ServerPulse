@@ -60,6 +60,16 @@ tasks:
     cmds:
       - go build -ldflags "{{.LDFLAGS}}" -o bin/serverpulse-linux-amd64 ./cmd/serverpulse
 
+  release:check:
+    desc: Validate .goreleaser.yaml syntax
+    cmds:
+      - goreleaser check
+
+  release:dry-run:
+    desc: Build local GoReleaser snapshot into dist/ without publishing
+    cmds:
+      - goreleaser release --snapshot --clean
+
   # --- Local dev: one agent on 127.0.0.1 plus the CLI pointing at it. ---
   # Configs (with the token) live in .dev/ (gitignored). Run `task dev:agent`
   # in one terminal and `task dev:tui` / `task dev:status` in another.

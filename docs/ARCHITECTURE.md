@@ -32,6 +32,7 @@ serverpulse/
     ├── config/     baca + validasi agent.yaml
     ├── netutil/    helper alamat Tailscale
     ├── exitcode/   kode exit proses (0–7)
+    ├── upgrade/    self-upgrade CLI & agent dari GitHub Releases (verifikasi SHA-256)
     └── version/    info versi build
 ```
 
@@ -43,6 +44,7 @@ flowchart LR
     main --> exitcode
     cli --> agent
     cli --> version
+    cli --> upgrade
     cli --> tui
     cli --> client
     cli --> cliconfig
@@ -67,8 +69,11 @@ flowchart LR
     agent --> config
     agent --> netutil
     agent --> exitcode
+    agent --> upgrade
     agent --> version
     agent --> gen
+    upgrade --> exitcode
+    upgrade --> version
     server --> auth
     server --> version
     server --> gen[gen/serverpulse/v1]
