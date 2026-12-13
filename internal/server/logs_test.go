@@ -42,27 +42,31 @@ func (f *fakeLogs) StreamLogs(ctx context.Context, ref string, o logs.Options, s
 	f.mu.Lock()
 	f.got = append(f.got, o)
 	f.refs = append(f.refs, ref)
+	err := f.err
+	lines := f.lines
+	started := f.started
+	canceled := f.canceled
 	f.mu.Unlock()
-	if f.err != nil {
-		return "", logs.Stats{}, f.err
+	if err != nil {
+		return "", logs.Stats{}, err
 	}
 	var st logs.Stats
 	if err := send(&pulsev1.StreamContainerLogsResponse{}); err != nil {
 		return ref, st, err
 	}
-	for _, l := range f.lines {
+	for _, l := range lines {
 		if err := send(&pulsev1.StreamContainerLogsResponse{Entries: []*pulsev1.LogEntry{{Line: l}}}); err != nil {
 			return ref, st, err
 		}
 		st.Lines++
 	}
-	if f.started != nil {
-		close(f.started)
+	if started != nil {
+		close(started)
 	}
 	if o.Follow {
 		<-ctx.Done()
-		if f.canceled != nil {
-			close(f.canceled)
+		if canceled != nil {
+			close(canceled)
 		}
 		return ref, st, ctx.Err()
 	}
@@ -88,8 +92,8 @@ func serve(t *testing.T, svc pulsev1.PulseServiceServer) pulsev1.PulseServiceCli
 	return pulsev1.NewPulseServiceClient(conn)
 }
 
-func newLogServer(node string, l LogStreamer, router Router, enabled bool, maxStreams int) (*Server, *bytes.Buffer) {
-	var audit bytes.Buffer
+func newLogServer(node string, l LogStreamer, router Router, enabled bool, maxStreams int) (*Server, *lockedBuffer) {
+	audit := &lockedBuffer{}
 	return New(Options{
 		NodeID:        node,
 		LogsEnabled:   enabled,
@@ -98,21 +102,27 @@ func newLogServer(node string, l LogStreamer, router Router, enabled bool, maxSt
 		MaxLogStreams: maxStreams,
 		DefaultTail:   200,
 		MaxTail:       5000,
-		Audit:         slog.New(slog.NewTextHandler(&lockedWriter{w: &audit}, nil)),
-	}, LocalCluster{}), &audit
+		Audit:         slog.New(slog.NewTextHandler(audit, nil)),
+	}, LocalCluster{}), audit
 }
 
-// lockedWriter guards the audit buffer: records are written from server
+// lockedBuffer guards the audit buffer: records are written from server
 // goroutines while the test reads it.
-type lockedWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
-func (l *lockedWriter) Write(p []byte) (int, error) {
+func (l *lockedBuffer) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.w.Write(p)
+	return l.buf.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
 }
 
 // drain reads a stream to the end and returns its lines and final error.
